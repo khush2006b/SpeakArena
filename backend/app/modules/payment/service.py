@@ -51,7 +51,13 @@ from app.core.exceptions.errors import (
     ResourceNotFoundError,
 )
 from app.models.audit import AuditLog
-from app.models.enums import AuditSeverity, NotificationType, PaymentStatus, RefundStatus
+from app.models.enums import (
+    AuditSeverity,
+    EnrollmentStatus,
+    NotificationType,
+    PaymentStatus,
+    RefundStatus,
+)
 from app.models.payment import Payment, PaymentHistory
 from app.models.user import User
 from app.modules.payment.repository import (
@@ -536,7 +542,9 @@ class PaymentService:
             PaymentSignatureError: If signature verification fails.
             PermissionDeniedError: If payment does not belong to this student.
         """
-        payment = await self._payment_repo.get_by_order_id(razorpay_order_id)
+        payment = await self._payment_repo.get_by_order_id(
+            razorpay_order_id, for_update=True
+        )
         if payment is None:
             raise ResourceNotFoundError(message="Payment record not found.")
 
@@ -558,6 +566,22 @@ class PaymentService:
                 metadata={"razorpay_order_id": razorpay_order_id},
             )
             raise PaymentSignatureError()
+
+        if payment.status == PaymentStatus.REFUNDED:
+            raise AppError(
+                message="This payment has been refunded.",
+                error_code="PaymentRefunded",
+            )
+
+        # Already settled (usually by the webhook). Granting again would let a
+        # replayed request renew expired access without a new payment.
+        if payment.status == PaymentStatus.CAPTURED:
+            return {
+                "payment_id": payment.id,
+                "course_id": payment.course_id,
+                "status": payment.status,
+                "message": "Payment verified and enrollment confirmed.",
+            }
 
         # Update payment with signature and mark as captured
         old_status = payment.status
@@ -686,6 +710,7 @@ class WebhookService:
         self,
         payload_body: bytes,
         signature: str,
+        event_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """Entry point for all inbound webhook events.
 
@@ -695,6 +720,7 @@ class WebhookService:
         Args:
             payload_body: Raw HTTP request body.
             signature: X-Razorpay-Signature header value.
+            event_id: X-Razorpay-Event-Id header value.
 
         Returns:
             dict: Processing result.
@@ -719,7 +745,9 @@ class WebhookService:
         # 2. Parse payload
         payload = json.loads(payload_body)
         event = payload.get("event", "")
-        event_id = payload.get("id", "")
+        # Razorpay sends the unique event ID as a header; the body has none.
+        # Hash the body as a fallback so unrelated events never share a key.
+        event_id = event_id or hashlib.sha256(payload_body).hexdigest()
 
         # 3. Idempotency check with atomic SET NX EX
         redis_key = f"{_WEBHOOK_IDEMPOTENCY_PREFIX}{event_id}"
@@ -751,7 +779,10 @@ class WebhookService:
             return {"status": "ignored", "event": event}
 
         try:
-            return await handler(payload)
+            result = await handler(payload)
+            # Commit inside the try so a failed commit also releases the lock.
+            await self._db.commit()
+            return result
         except Exception:
             # Handler failed — release the idempotency lock so Razorpay can retry
             # and successfully process the event on a subsequent delivery.
@@ -790,10 +821,13 @@ class WebhookService:
             logger.error("payment.captured webhook missing order_id.")
             return {"status": "error", "reason": "missing_order_id"}
 
-        payment = await self._payment_repo.get_by_order_id(rz_order_id)
+        payment = await self._payment_repo.get_by_order_id(rz_order_id, for_update=True)
         if payment is None:
             logger.error("payment.captured: payment not found for order %s", rz_order_id)
             return {"status": "error", "reason": "payment_not_found"}
+
+        if payment.status == PaymentStatus.REFUNDED:
+            return {"status": "skipped", "reason": "already_refunded"}
 
         # Idempotency: already captured? — still check if enrollment exists to handle
         # the edge case where payment was marked captured but enrollment failed on a
@@ -921,12 +955,17 @@ class WebhookService:
         if not rz_order_id:
             return {"status": "error", "reason": "missing_order_id"}
 
-        payment = await self._payment_repo.get_by_order_id(rz_order_id)
+        payment = await self._payment_repo.get_by_order_id(rz_order_id, for_update=True)
         if payment is None:
             return {"status": "error", "reason": "payment_not_found"}
 
         if payment.status == PaymentStatus.FAILED:
             return {"status": "skipped", "reason": "already_failed"}
+
+        # An order can have a failed attempt followed by a successful one, and
+        # the events may arrive out of order.
+        if payment.status in (PaymentStatus.CAPTURED, PaymentStatus.REFUNDED):
+            return {"status": "skipped", "reason": "already_settled"}
 
         old_status = payment.status
         await self._payment_repo.update_status(
@@ -980,10 +1019,10 @@ class WebhookService:
         Returns:
             dict: Processing result.
         """
-        # Delegate to payment.captured handler — same logic
         order_entity = payload.get("payload", {}).get("order", {}).get("entity", {})
         logger.info("order.paid received for order %s", order_entity.get("id"))
-        return {"status": "acknowledged", "event": "order.paid"}
+        # The payload carries the payment entity too, so the same logic applies.
+        return await self._handle_payment_captured(payload)
 
     async def _handle_refund_created(
         self,

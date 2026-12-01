@@ -107,6 +107,7 @@ class PaymentRepository:
     async def get_by_order_id(
         self,
         razorpay_order_id: str,
+        for_update: bool = False,
     ) -> Optional[Payment]:
         """Fetch a payment by Razorpay order ID.
 
@@ -114,17 +115,15 @@ class PaymentRepository:
 
         Args:
             razorpay_order_id: The Razorpay order ID.
+            for_update: Lock the row until the transaction ends.
 
         Returns:
             Payment | None: The payment or None.
         """
-        return (
-            await self._db.execute(
-                select(Payment).where(
-                    Payment.razorpay_order_id == razorpay_order_id
-                )
-            )
-        ).scalar_one_or_none()
+        stmt = select(Payment).where(Payment.razorpay_order_id == razorpay_order_id)
+        if for_update:
+            stmt = stmt.with_for_update()
+        return (await self._db.execute(stmt)).scalar_one_or_none()
 
     async def get_by_razorpay_payment_id(
         self,

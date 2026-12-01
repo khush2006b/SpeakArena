@@ -316,11 +316,18 @@ async def razorpay_webhook(
         alias="X-Razorpay-Signature",
         description="HMAC-SHA256 signature from Razorpay.",
     ),
+    x_razorpay_event_id: Optional[str] = Header(
+        default=None,
+        alias="X-Razorpay-Event-Id",
+        description="Unique event ID used for idempotency.",
+    ),
 ) -> JSONResponse:
     """Handle inbound Razorpay webhook events."""
     payload_body = await request.body()
     svc = WebhookService(db, redis)
-    result = await svc.handle(payload_body, x_razorpay_signature)
+    result = await svc.handle(
+        payload_body, x_razorpay_signature, event_id=x_razorpay_event_id
+    )
     await db.commit()
     return success_response(result)
 
