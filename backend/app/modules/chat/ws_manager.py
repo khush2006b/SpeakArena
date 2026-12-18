@@ -123,7 +123,11 @@ class ConnectionManager:
         """Ensure a single Redis Pub/Sub subscriber task is running for the room."""
         task = self._room_listener_tasks.get(room_id)
         if task is None or task.done():
-            pubsub_redis = redis.client()
+            from app.core.redis.client import RedisClient
+            try:
+                pubsub_redis = RedisClient.get_pubsub_pool()
+            except RuntimeError:
+                pubsub_redis = redis.client()
             task = asyncio.create_task(self.start_subscription_listener(pubsub_redis, room_id))
             self._room_listener_tasks[room_id] = task
 
@@ -131,7 +135,11 @@ class ConnectionManager:
         """Ensure a single Redis Pub/Sub subscriber task is running for the user's private channel."""
         task = self._user_listener_tasks.get(user_id)
         if task is None or task.done():
-            pubsub_redis = redis.client()
+            from app.core.redis.client import RedisClient
+            try:
+                pubsub_redis = RedisClient.get_pubsub_pool()
+            except RuntimeError:
+                pubsub_redis = redis.client()
             task = asyncio.create_task(self.start_user_subscription_listener(pubsub_redis, user_id))
             self._user_listener_tasks[user_id] = task
 
@@ -353,29 +361,37 @@ class ConnectionManager:
         user_id: str,
     ) -> None:
         """Start a long-lived Redis Pub/Sub listener for a user's private channel."""
-        pubsub = redis.pubsub()
-        await pubsub.subscribe(user_channel(user_id))
-        logger.info("Redis Pub/Sub user listener started for user=%s", user_id)
-        try:
-            async for raw in pubsub.listen():
-                if raw["type"] != "message":
-                    continue
-                data = raw["data"]
-                if isinstance(data, bytes):
-                    data = data.decode("utf-8")
-                await self._deliver_local_user(user_id, data)
-        except asyncio.CancelledError:
-            logger.info("Redis Pub/Sub user listener cancelled for user=%s", user_id)
-        except Exception as exc:
-            logger.error(
-                "Redis Pub/Sub user listener error for user=%s: %s", user_id, exc
-            )
-        finally:
+        while True:
+            pubsub = redis.pubsub()
             try:
-                await pubsub.unsubscribe()
-                await pubsub.aclose()
-            except Exception:
-                pass
+                await pubsub.subscribe(user_channel(user_id))
+                logger.info("Redis Pub/Sub user listener started for user=%s", user_id)
+                while True:
+                    raw = await pubsub.get_message(ignore_subscribe_messages=True, timeout=25.0)
+                    if raw is None:
+                        # Keep Upstash/cloud Redis Pub/Sub socket alive during idle periods
+                        await pubsub.ping()
+                        continue
+                    if raw.get("type") != "message":
+                        continue
+                    data = raw["data"]
+                    if isinstance(data, bytes):
+                        data = data.decode("utf-8")
+                    await self._deliver_local_user(user_id, data)
+            except asyncio.CancelledError:
+                logger.info("Redis Pub/Sub user listener cancelled for user=%s", user_id)
+                break
+            except Exception as exc:
+                logger.warning(
+                    "Redis Pub/Sub user listener reconnecting for user=%s: %s", user_id, exc
+                )
+                await asyncio.sleep(1.0)
+            finally:
+                try:
+                    await pubsub.unsubscribe()
+                    await pubsub.aclose()
+                except Exception:
+                    pass
 
     # -----------------------------------------------------------------------
     # Redis Subscriber task
@@ -399,32 +415,40 @@ class ConnectionManager:
             redis: Async Redis client (dedicated pubsub connection).
             room_id: Chat room UUID string to subscribe to.
         """
-        pubsub = redis.pubsub()
-        await pubsub.subscribe(
-            room_channel(room_id),
-            presence_channel(room_id),
-        )
-        logger.info("Redis Pub/Sub listener started for room=%s", room_id)
-        try:
-            async for raw in pubsub.listen():
-                if raw["type"] != "message":
-                    continue
-                data = raw["data"]
-                if isinstance(data, bytes):
-                    data = data.decode("utf-8")
-                await self._deliver_local(room_id, data)
-        except asyncio.CancelledError:
-            logger.info("Redis Pub/Sub listener cancelled for room=%s", room_id)
-        except Exception as exc:
-            logger.error(
-                "Redis Pub/Sub listener error for room=%s: %s", room_id, exc
-            )
-        finally:
+        while True:
+            pubsub = redis.pubsub()
             try:
-                await pubsub.unsubscribe()
-                await pubsub.aclose()
-            except Exception:
-                pass
+                await pubsub.subscribe(
+                    room_channel(room_id),
+                    presence_channel(room_id),
+                )
+                logger.info("Redis Pub/Sub listener started for room=%s", room_id)
+                while True:
+                    raw = await pubsub.get_message(ignore_subscribe_messages=True, timeout=25.0)
+                    if raw is None:
+                        # Keep Upstash/cloud Redis Pub/Sub socket alive during idle periods
+                        await pubsub.ping()
+                        continue
+                    if raw.get("type") != "message":
+                        continue
+                    data = raw["data"]
+                    if isinstance(data, bytes):
+                        data = data.decode("utf-8")
+                    await self._deliver_local(room_id, data)
+            except asyncio.CancelledError:
+                logger.info("Redis Pub/Sub listener cancelled for room=%s", room_id)
+                break
+            except Exception as exc:
+                logger.warning(
+                    "Redis Pub/Sub listener reconnecting for room=%s: %s", room_id, exc
+                )
+                await asyncio.sleep(1.0)
+            finally:
+                try:
+                    await pubsub.unsubscribe()
+                    await pubsub.aclose()
+                except Exception:
+                    pass
 
     # -----------------------------------------------------------------------
     # Heartbeat / Presence helpers

@@ -43,6 +43,7 @@ class RedisClient:
     """
 
     _pool: Redis | None = None
+    _pubsub_pool: Redis | None = None
 
     @classmethod
     async def connect(cls) -> None:
@@ -69,6 +70,17 @@ class RedisClient:
             health_check_interval=30,
             ssl_cert_reqs=None,
         )
+        cls._pubsub_pool = await aioredis.from_url(
+            settings.REDIS_URL,
+            encoding="utf-8",
+            decode_responses=True,
+            max_connections=max(20, settings.REDIS_MAX_CONNECTIONS * 2),
+            socket_timeout=None,  # Pub/Sub listeners block indefinitely waiting for messages
+            socket_connect_timeout=5.0,
+            socket_keepalive=True,
+            health_check_interval=25,
+            ssl_cert_reqs=None,
+        )
         logger.info("Redis connection pool initialized (max_connections=%d).", settings.REDIS_MAX_CONNECTIONS)
 
     @classmethod
@@ -78,6 +90,9 @@ class RedisClient:
         Must be called once during application shutdown. Safe to call
         even if the pool was never initialized.
         """
+        if cls._pubsub_pool is not None:
+            await cls._pubsub_pool.aclose()
+            cls._pubsub_pool = None
         if cls._pool is None:
             return
         await cls._pool.aclose()
@@ -100,6 +115,13 @@ class RedisClient:
                 "Ensure RedisClient.connect() was awaited during app startup."
             )
         return cls._pool
+
+    @classmethod
+    def get_pubsub_pool(cls) -> Redis:
+        """Return the dedicated Pub/Sub Redis client (no socket read timeout)."""
+        if cls._pubsub_pool is None:
+            return cls.get_pool()
+        return cls._pubsub_pool
 
     @classmethod
     async def ping(cls) -> bool:
