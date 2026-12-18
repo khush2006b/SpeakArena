@@ -4,8 +4,11 @@ import * as React from "react";
 import { Play, Star, ChevronLeft, ChevronRight, Mic, Briefcase, Award, BookOpen, Volume2, Compass } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { apiClient } from "@/services/api/client";
 import { BatchValidityBadge } from "@/features/student/components/courses/BatchValidityBadge";
+import {
+  useStudentEnrolledCourses,
+  useStudentExploreCourses,
+} from "@/hooks/queries/useStudentDashboardQueries";
 
 import { getCourseThumbnailUrl } from "@/lib/utils";
 
@@ -47,26 +50,15 @@ export function CourseCarousel({ title, type }: CourseCarouselProps) {
   const [showLeftScroll, setShowLeftScroll] = React.useState(false);
   const [showRightScroll, setShowRightScroll] = React.useState(true);
   const [failedImages, setFailedImages] = React.useState<Record<string, boolean>>({});
-  const [items, setItems] = React.useState<CourseItem[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
 
-  React.useEffect(() => {
-    const fetchCourses = async () => {
-      try {
-        const endpoint = type === "enrolled" 
-          ? "/api/v1/courses?page=1&page_size=6" 
-          : "/api/v1/courses/explore?page=1&page_size=6";
-        const res = await apiClient.get(endpoint);
-        const data = res.data?.items || res.data?.data || res.data || [];
-        setItems(Array.isArray(data) ? data : []);
-      } catch (error) {
-        console.error(error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchCourses();
-  }, [type]);
+  const enrolledQuery = useStudentEnrolledCourses();
+  const exploreQuery = useStudentExploreCourses(6);
+
+  const items: CourseItem[] = React.useMemo(() => {
+    const raw = type === "enrolled" ? (enrolledQuery.data ?? []) : (exploreQuery.data ?? []);
+    return Array.isArray(raw) ? raw.slice(0, 6) : [];
+  }, [type, enrolledQuery.data, exploreQuery.data]);
+  const isLoading = type === "enrolled" ? enrolledQuery.isLoading : exploreQuery.isLoading;
 
   const handleScroll = () => {
     if (!scrollRef.current) return;

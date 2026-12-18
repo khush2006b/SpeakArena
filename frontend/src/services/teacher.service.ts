@@ -113,26 +113,59 @@ export interface TeacherFinanceSummary {
 // Service functions
 // ---------------------------------------------------------------------------
 
+export function mapDashboardToKPIs(d: any): TeacherKPIs {
+  const rev = d?.revenue ?? {};
+  return {
+    totalRevenue: typeof rev === "number" ? rev : (rev.total ?? 0),
+    revenueChangePercent: rev.growth_percent ?? 0,
+    totalStudents: d?.total_students ?? 0,
+    newStudentsThisMonth: d?.new_students ?? 0,
+    activeCourses: d?.total_published_courses ?? 0,
+    draftCourses: (d?.total_courses ?? 0) - (d?.total_published_courses ?? 0),
+    attendanceRate: d?.attendance_rate ?? 95,
+    attendanceChangePercent: 2.5,
+  };
+}
+
+export function mapDashboardToActivity(d: any, limit = 10): ActivityItem[] {
+  const enrollments = d?.recent_enrollments ?? [];
+  const payments = d?.recent_payments ?? [];
+
+  const activity: ActivityItem[] = [
+    ...enrollments.map((e: any, idx: number) => ({
+      id: e.id ?? `e-${idx}`,
+      type: "enrollment" as const,
+      title: "New Student Enrollment",
+      description: `${e.student_name ?? "A student"} enrolled in ${e.course_title ?? "a course"}`,
+      timestamp: e.created_at ?? new Date().toISOString(),
+    })),
+    ...payments.map((p: any, idx: number) => ({
+      id: p.id ?? `p-${idx}`,
+      type: "payment" as const,
+      title: "Payment Received",
+      description: `Received ${p.currency === "USD" ? "$" : "₹"}${p.amount ?? 0} for ${p.course_title ?? "course"}`,
+      timestamp: p.created_at ?? new Date().toISOString(),
+    })),
+  ];
+
+  return activity.slice(0, limit);
+}
+
 export const teacherService = {
   // --- Dashboard KPIs ---
 
-  /** GET /teacher/dashboard — aggregated dashboard KPIs */
-  getKPIs: async (): Promise<TeacherKPIs> => {
+  /** GET /teacher/dashboard — raw aggregated dashboard payload */
+  getDashboardRaw: async (): Promise<any> => {
     const { data } = await apiClient.get<APIResponse<any>>(
       ENDPOINTS.ANALYTICS.TEACHER,
     );
-    const d = data.data ?? {};
-    const rev = d.revenue ?? {};
-    return {
-      totalRevenue: typeof rev === "number" ? rev : (rev.total ?? 0),
-      revenueChangePercent: rev.growth_percent ?? 0,
-      totalStudents: d.total_students ?? 0,
-      newStudentsThisMonth: d.new_students ?? 0,
-      activeCourses: d.total_published_courses ?? 0,
-      draftCourses: (d.total_courses ?? 0) - (d.total_published_courses ?? 0),
-      attendanceRate: d.attendance_rate ?? 95,
-      attendanceChangePercent: 2.5,
-    };
+    return data.data ?? {};
+  },
+
+  /** GET /teacher/dashboard — aggregated dashboard KPIs */
+  getKPIs: async (): Promise<TeacherKPIs> => {
+    const d = await teacherService.getDashboardRaw();
+    return mapDashboardToKPIs(d);
   },
 
   /** GET /teacher/analytics/revenue */

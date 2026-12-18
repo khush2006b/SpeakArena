@@ -1,11 +1,13 @@
 import { Metadata } from "next";
+import dynamic from "next/dynamic";
 import { AnalyticsHeader } from "@/features/teacher/components/analytics/AnalyticsHeader";
 import { InsightsPanel } from "@/features/teacher/components/analytics/InsightsPanel";
-import TrendCharts from "@/features/teacher/components/analytics/TrendCharts";
-import AnalyticsStats from "@/features/teacher/components/analytics/AnalyticsStats";
 import AttendanceHeatmap from "@/features/teacher/components/analytics/AttendanceHeatmap";
 import ReportTable from "@/features/teacher/components/analytics/ReportTable";
 import ReportDrawer from "@/features/teacher/components/analytics/ReportDrawer";
+
+const TrendCharts = dynamic(() => import("@/features/teacher/components/analytics/TrendCharts"));
+const AnalyticsStats = dynamic(() => import("@/features/teacher/components/analytics/AnalyticsStats"));
 
 export const metadata: Metadata = {
   title: "Analytics & Performance",

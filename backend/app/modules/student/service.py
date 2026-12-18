@@ -137,11 +137,22 @@ class DashboardService:
         self._att_repo = StudentAttendanceRepository(db)
 
     async def get_dashboard(self) -> dict[str, Any]:
-        """Return the full dashboard payload.
+        """Return the full dashboard payload, cached briefly in Redis per student.
 
         Returns:
             dict: All dashboard sections.
         """
+        import orjson
+        from app.core.utils.response import _orjson_default
+
+        cache_key = f"student:dashboard:{self._student.id}"
+        try:
+            cached = await self._redis.get(cache_key)
+            if cached:
+                return orjson.loads(cached)
+        except Exception:
+            pass
+
         total_enrolled = await self._course_repo.count_enrolled(self._student.id)
         total_completed = await self._course_repo.count_completed(self._student.id)
         overall_progress = await self._dash_repo.get_overall_progress(self._student.id)
@@ -187,7 +198,7 @@ class DashboardService:
             self._student.id, page=1, page_size=5
         )
 
-        return {
+        payload = {
             "welcome_name": self._student.full_name,
             "total_enrolled_courses": total_enrolled,
             "total_completed_courses": total_completed,
@@ -199,6 +210,17 @@ class DashboardService:
             "attendance_summary": attendance_summary,
             "recent_payments": recent_payments,
         }
+
+        try:
+            await self._redis.set(
+                cache_key,
+                orjson.dumps(payload, default=_orjson_default).decode("utf-8"),
+                ex=45,
+            )
+        except Exception:
+            pass
+
+        return payload
 
 
 # ===========================================================================
@@ -1194,13 +1216,14 @@ class ProfileService:
             PermissionDeniedError: If current password is incorrect.
         """
         from app.core.exceptions.errors import PermissionDeniedError
-        from app.modules.auth.security import PasswordHasher
+        from app.core.security.hashing import hash_password_async, verify_password_async
 
-        hasher = PasswordHasher()
-        if not hasher.verify(self._student.hashed_password, data.current_password):
+        if not self._student.hashed_password or not await verify_password_async(
+            data.current_password, self._student.hashed_password
+        ):
             raise PermissionDeniedError(message="Current password is incorrect.")
 
-        new_hash = hasher.hash(data.new_password)
+        new_hash = await hash_password_async(data.new_password)
         await self._repo.update_user_fields(self._student, hashed_password=new_hash)
         _audit(
             self._db,

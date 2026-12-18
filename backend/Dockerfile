@@ -123,7 +123,7 @@ HEALTHCHECK \
     --timeout=10s \
     --start-period=45s \
     --retries=3 \
-    CMD curl -fsS http://localhost:8000/health/live || exit 1
+    CMD curl -fsS http://localhost:8000/api/v1/health/live || exit 1
 
 # Production entrypoint: run Alembic migrations then start Gunicorn with Uvicorn workers
 # Adjust GUNICORN_WORKERS via environment variable (recommended: 2 × CPU cores)

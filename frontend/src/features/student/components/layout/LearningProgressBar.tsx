@@ -4,34 +4,13 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import { BookOpen } from "lucide-react";
-import { apiClient } from "@/services/api/client";
+import { useStudentEnrolledCourses } from "@/hooks/queries/useStudentDashboardQueries";
 
 export function LearningProgressBar() {
   const pathname = usePathname();
   const isCourseContext = pathname.includes("/courses/") && pathname.includes("/lessons/");
-  
-  const [course, setCourse] = React.useState<any>(null);
-  
-  React.useEffect(() => {
-    async function loadData() {
-      try {
-        const [, courseRes] = await Promise.allSettled([
-          apiClient.get('/api/v1/profile'),
-          apiClient.get('/api/v1/courses?enrolled=true&page=1&page_size=1')
-        ]);
-        
-        if (courseRes.status === 'fulfilled') {
-          const courses = courseRes.value.data.items || courseRes.value.data.courses || [];
-          if (courses.length > 0) {
-            setCourse(courses[0]);
-          }
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    loadData();
-  }, []);
+  const { data: courses = [] } = useStudentEnrolledCourses();
+  const course = courses[0] ?? null;
 
   if (!course) return null;
 

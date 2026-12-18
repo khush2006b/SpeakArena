@@ -5,57 +5,44 @@ import { Play, PlayCircle, Clock, Sparkles, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { apiClient } from "@/services/api/client";
 import { useChatStore } from "@/stores/chat.store";
 import { BatchValidityBadge } from "@/features/student/components/courses/BatchValidityBadge";
+import {
+  useStudentEnrolledCourses,
+  useStudentProfileRaw,
+} from "@/hooks/queries/useStudentDashboardQueries";
 
 import { getCourseThumbnailUrl } from "@/lib/utils";
 
 export function DashboardHero() {
   const { hasUnread } = useChatStore();
   const [imageError, setImageError] = React.useState(false);
-  const [studentName, setStudentName] = React.useState("");
-  const [latestCourse, setLatestCourse] = React.useState<any>(null);
-  const [hero, setHero] = React.useState({
-    courseId: "",
-    thumbnail: "",
-    courseTitle: "Your Learning Journey",
-    lessonTitle: "Pick up where you left off",
-    progress: 0,
-    timeRemaining: "",
-  });
+  const { data: profileRes } = useStudentProfileRaw();
+  const { data: courses = [] } = useStudentEnrolledCourses();
 
-  React.useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [profileRes, coursesRes] = await Promise.all([
-          apiClient.get("/api/v1/profile"),
-          apiClient.get("/api/v1/courses?page=1&page_size=1"),
-        ]);
-
-        const profile = profileRes.data?.data ?? profileRes.data ?? {};
-        setStudentName(profile.first_name ?? profile.full_name ?? profile.name ?? "");
-
-        const courses = coursesRes.data?.items ?? coursesRes.data?.data ?? coursesRes.data ?? [];
-        const latest = Array.isArray(courses) ? courses[0] : null;
-        if (latest) {
-          setLatestCourse(latest);
-          const resolvedThumb = getCourseThumbnailUrl(latest);
-          setHero({
-            courseId: latest.id || latest.course_id || "",
-            thumbnail: resolvedThumb,
-            courseTitle: latest.title ?? "Your Learning Journey",
-            lessonTitle: latest.subtitle ?? "Continue where you left off",
-            progress: Math.round(latest.progress_percentage ?? 0),
-            timeRemaining: latest.duration ? `${latest.duration} min left` : "",
-          });
-        }
-      } catch {
-        // Keep default hero values — don't crash
-      }
+  const profile = profileRes?.data ?? profileRes ?? {};
+  const studentName: string = profile.first_name ?? profile.full_name ?? profile.name ?? "";
+  const latestCourse = Array.isArray(courses) ? (courses[0] ?? null) : null;
+  const hero = React.useMemo(() => {
+    if (!latestCourse) {
+      return {
+        courseId: "",
+        thumbnail: "",
+        courseTitle: "Your Learning Journey",
+        lessonTitle: "Pick up where you left off",
+        progress: 0,
+        timeRemaining: "",
+      };
+    }
+    return {
+      courseId: latestCourse.id || latestCourse.course_id || "",
+      thumbnail: getCourseThumbnailUrl(latestCourse),
+      courseTitle: latestCourse.title ?? "Your Learning Journey",
+      lessonTitle: latestCourse.subtitle ?? "Continue where you left off",
+      progress: Math.round(latestCourse.progress_percentage ?? 0),
+      timeRemaining: latestCourse.duration ? `${latestCourse.duration} min left` : "",
     };
-    fetchData();
-  }, []);
+  }, [latestCourse]);
 
   const heroCourseUrl = hero.courseId ? `/student/courses/${hero.courseId}` : "/student/explore";
   const hasEnrolledCourse = Boolean(hero.courseId);

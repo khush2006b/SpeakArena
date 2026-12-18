@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { User, Settings, LogOut, Award } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { apiClient } from "@/services/api/client";
+import { useStudentProfileRaw } from "@/hooks/queries/useStudentDashboardQueries";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,19 +19,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 export function ProfileMenu() {
   const { user, logout } = useAuth();
-  const [profile, setProfile] = React.useState<any>(null);
-
-  React.useEffect(() => {
-    async function loadData() {
-      try {
-        const res = await apiClient.get('/api/v1/profile');
-        setProfile(res.data);
-      } catch (err) {
-        console.error("Failed to load profile for menu", err);
-      }
-    }
-    loadData();
-  }, []);
+  const { data: profileData } = useStudentProfileRaw();
+  const profile = profileData?.data ?? profileData ?? null;
 
   const initials = user?.fullName
     ? user.fullName

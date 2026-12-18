@@ -1,12 +1,16 @@
 import { Metadata } from "next";
+import dynamic from "next/dynamic";
 import { DashboardHeader } from "@/features/teacher/components/dashboard/DashboardHeader";
 import { StatCards } from "@/features/teacher/components/dashboard/StatCards";
 import { RecentPaymentsTable } from "@/features/teacher/components/dashboard/RecentPaymentsTable";
 import { TodaysSchedule } from "@/features/teacher/components/dashboard/TodaysSchedule";
 import { ActivityFeed } from "@/features/teacher/components/dashboard/ActivityFeed";
 import { RightSidebarWidgets } from "@/features/teacher/components/dashboard/RightSidebarWidgets";
-import { RevenueChart } from "@/features/teacher/components/dashboard/RevenueChart";
 import { MeetingModal } from "@/features/teacher/components/meetings/MeetingModal";
+
+const RevenueChart = dynamic(
+  () => import("@/features/teacher/components/dashboard/RevenueChart").then((m) => m.RevenueChart),
+);
 
 export const metadata: Metadata = {
   title: "Dashboard Overview",

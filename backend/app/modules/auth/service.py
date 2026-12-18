@@ -53,7 +53,11 @@ from app.core.exceptions.errors import (
 )
 from app.core.redis import RedisKeys
 from app.core.redis import operations as RedisOps
-from app.core.security.hashing import hash_password, password_needs_rehash, verify_password
+from app.core.security.hashing import (
+    hash_password_async,
+    password_needs_rehash,
+    verify_password_async,
+)
 from app.core.security.jwt import (
     AccessTokenPayload,
     create_access_token,
@@ -214,7 +218,7 @@ class RegistrationService:
             raise EmailAlreadyExistsError()
 
         # ── 4. Hash password ──────────────────────────────────────────────
-        hashed = hash_password(password)
+        hashed = await hash_password_async(password)
 
         # ── 5. Create user ────────────────────────────────────────────────
         user = await self._user_repo.create(
@@ -287,7 +291,7 @@ class RegistrationService:
         if await self._user_repo.exists_by_email(email):
             raise EmailAlreadyExistsError()
 
-        hashed = hash_password(password)
+        hashed = await hash_password_async(password)
         user = await self._user_repo.create(
             email=email,
             hashed_password=hashed,
@@ -444,7 +448,7 @@ class LoginService:
             raise AccountLockedError(retry_after=retry_after)
 
         # ── 5. Verify password ────────────────────────────────────────────
-        password_ok = verify_password(password, user.hashed_password)
+        password_ok = await verify_password_async(password, user.hashed_password)
         if not password_ok:
             new_count = await self._user_repo.increment_failed_login(user.id)
             if new_count >= MAX_FAILED_LOGIN_ATTEMPTS:
@@ -474,7 +478,7 @@ class LoginService:
 
         # Transparently re-hash if parameters changed.
         if password_needs_rehash(user.hashed_password):
-            await self._user_repo.update_password(user.id, hash_password(password))
+            await self._user_repo.update_password(user.id, await hash_password_async(password))
 
         # ── 8. Generate refresh token + session ────────────────────────────
         rt_ttl = (
@@ -1017,7 +1021,7 @@ class PasswordService:
             raise ValidationError(message=strength.errors[0])
 
         now = utcnow()
-        hashed = hash_password(new_password)
+        hashed = await hash_password_async(new_password)
 
         # Update password and mark token used atomically.
         await self._user_repo.update_password(token_record.user_id, hashed)
@@ -1065,12 +1069,12 @@ class PasswordService:
             InvalidCredentialsError: If current_password is wrong.
             ValidationError: If new password fails policy or equals current.
         """
-        if not verify_password(current_password, user.hashed_password):
+        if not await verify_password_async(current_password, user.hashed_password):
             raise InvalidCredentialsError(
                 message="Current password is incorrect."
             )
 
-        if verify_password(new_password, user.hashed_password):
+        if await verify_password_async(new_password, user.hashed_password):
             raise ValidationError(
                 message="New password must differ from the current password."
             )
@@ -1082,7 +1086,7 @@ class PasswordService:
             raise ValidationError(message=strength.errors[0])
 
         now = utcnow()
-        hashed = hash_password(new_password)
+        hashed = await hash_password_async(new_password)
         await self._user_repo.update_password(user.id, hashed)
 
         # Revoke all refresh tokens and sessions (including current),

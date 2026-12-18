@@ -208,13 +208,12 @@ class PresenceService:
             cutoff,
             "+inf",
         )
-        result = []
-        for m in members:
-            uid = m.decode() if isinstance(m, bytes) else m
-            # Double-check against individual heartbeat key for accuracy
-            if await self.is_online(uid):
-                result.append(uid)
-        return result
+        if not members:
+            return []
+        uids = [m.decode() if isinstance(m, bytes) else m for m in members]
+        online_keys = [_KEY_ONLINE.format(user_id=uid) for uid in uids]
+        values = await self._redis.mget(*online_keys)
+        return [uid for uid, val in zip(uids, values) if val is not None]
 
     async def get_room_online_count(
         self,
@@ -386,14 +385,16 @@ class TypingService:
         members = await self._redis.smembers(
             _KEY_TYPING_SET.format(room_id=room_id)
         )
+        if not members:
+            return []
+        uids = [m.decode() if isinstance(m, bytes) else m for m in members]
+        ttl_keys = [_KEY_TYPING_USER_TTL.format(room_id=room_id, user_id=uid) for uid in uids]
+        values = await self._redis.mget(*ttl_keys)
+
         active: list[str] = []
         stale: list[str] = []
-
-        for m in members:
-            uid = m.decode() if isinstance(m, bytes) else m
-            ttl_key = _KEY_TYPING_USER_TTL.format(room_id=room_id, user_id=uid)
-            still_alive = await self._redis.exists(ttl_key)
-            if still_alive:
+        for uid, val in zip(uids, values):
+            if val is not None:
                 active.append(uid)
             else:
                 stale.append(uid)

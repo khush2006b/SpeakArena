@@ -5,9 +5,12 @@ import { PlayCircle, Video, FileText, ChevronRight, Activity, BookOpen, Clock } 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { apiClient } from "@/services/api/client";
 import { useRouter } from "next/navigation";
 import { formatDistanceToNow, parseISO } from "date-fns";
+import {
+  useStudentMeetingsRaw,
+  useStudentNotificationsRaw,
+} from "@/hooks/queries/useStudentDashboardQueries";
 
 export interface ActivityFeedItem {
   id: string;
@@ -22,139 +25,95 @@ export interface ActivityFeedItem {
 
 export function RecentActivityFeed() {
   const router = useRouter();
-  const [activities, setActivities] = React.useState<ActivityFeedItem[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
+  const meetingsQuery = useStudentMeetingsRaw(20);
+  const notifsQuery = useStudentNotificationsRaw(20);
+  const isLoading = meetingsQuery.isLoading || notifsQuery.isLoading;
 
-  React.useEffect(() => {
-    let isMounted = true;
+  const activities = React.useMemo(() => {
+    const meetings: any[] = Array.isArray(meetingsQuery.data) ? meetingsQuery.data.slice(0, 10) : [];
+    const notifs: any[] = Array.isArray(notifsQuery.data) ? notifsQuery.data : [];
 
-    const fetchActivity = async () => {
-      try {
-        setIsLoading(true);
+    const items: ActivityFeedItem[] = [];
+    const seen = new Set<string>();
 
-        // 1. Fetch scheduled meetings / live sessions
-        let meetings: any[] = [];
-        try {
-          const mRes = await apiClient.get("/api/v1/meetings", { params: { page: 1, page_size: 10 } });
-          const mRaw = mRes.data;
-          if (Array.isArray(mRaw?.data)) meetings = mRaw.data;
-          else if (Array.isArray(mRaw?.items)) meetings = mRaw.items;
-          else if (Array.isArray(mRaw)) meetings = mRaw;
-        } catch {
-          // ignore
-        }
+    const now = new Date();
+    meetings.forEach((m: any) => {
+      const mId = `meet-${m.id || m.meeting_id}`;
+      if (!seen.has(mId)) {
+        seen.add(mId);
+        const startIso = m.start_time || m.scheduled_at || m.start_at || m.created_at;
+        const endIso = m.end_time || m.end_at;
+        const startTime = startIso ? new Date(startIso) : new Date();
+        const endTime = endIso ? new Date(endIso) : new Date(startTime.getTime() + 60 * 60 * 1000);
+        const isLive = m.status === "in_progress" || m.status === "live" || (now >= startTime && now <= endTime);
 
-        // 2. Fetch in-app notifications (focus on resources & meetings)
-        let notifs: any[] = [];
-        try {
-          const nRes = await apiClient.get("/api/v1/notifications", { params: { page: 1, page_size: 20 } });
-          const nRaw = nRes.data;
-          if (Array.isArray(nRaw?.data)) notifs = nRaw.data;
-          else if (Array.isArray(nRaw?.items)) notifs = nRaw.items;
-          else if (Array.isArray(nRaw)) notifs = nRaw;
-        } catch {
-          // ignore
-        }
-
-        const items: ActivityFeedItem[] = [];
-        const seen = new Set<string>();
-
-        // Process meetings
-        const now = new Date();
-        meetings.forEach((m: any) => {
-          const mId = `meet-${m.id || m.meeting_id}`;
-          if (!seen.has(mId)) {
-            seen.add(mId);
-            const startIso = m.start_time || m.scheduled_at || m.start_at || m.created_at;
-            const endIso = m.end_time || m.end_at;
-            const startTime = startIso ? new Date(startIso) : new Date();
-            const endTime = endIso ? new Date(endIso) : new Date(startTime.getTime() + 60 * 60 * 1000);
-            const isLive = m.status === "in_progress" || m.status === "live" || (now >= startTime && now <= endTime);
-
-            items.push({
-              id: mId,
-              category: "meeting",
-              type: "meeting",
-              title: m.title || m.topic || "Scheduled Live Class",
-              subtitle: isLive ? "● Live Now — Join Session" : m.course_title || m.course?.title || "Upcoming Class Session",
-              actionUrl: "/student/live",
-              createdAt: startIso || new Date().toISOString(),
-              isLive,
-            });
-          }
+        items.push({
+          id: mId,
+          category: "meeting",
+          type: "meeting",
+          title: m.title || m.topic || "Scheduled Live Class",
+          subtitle: isLive ? "● Live Now — Join Session" : m.course_title || m.course?.title || "Upcoming Class Session",
+          actionUrl: "/student/live",
+          createdAt: startIso || new Date().toISOString(),
+          isLive,
         });
-
-        // Process resource / meeting notifications
-        notifs.forEach((n: any) => {
-          const nType = String(n.type || n.notification_type || "").toLowerCase();
-          const eType = String(n.entity_type || "").toLowerCase();
-          const title = n.title || "";
-          const isResource =
-            nType.includes("resource") ||
-            eType === "video" ||
-            eType === "pdf" ||
-            eType === "resource" ||
-            title.toLowerCase().includes("resource") ||
-            title.toLowerCase().includes("pdf") ||
-            title.toLowerCase().includes("video");
-
-          const isMeeting =
-            nType.includes("meeting") ||
-            nType.includes("live") ||
-            eType === "meeting" ||
-            title.toLowerCase().includes("meeting") ||
-            title.toLowerCase().includes("class");
-
-          if (isResource) {
-            const id = `notif-${n.id}`;
-            if (!seen.has(id)) {
-              seen.add(id);
-              items.push({
-                id,
-                category: "resource",
-                type: eType === "video" || title.toLowerCase().includes("video") ? "video" : "pdf",
-                title: n.title || "New Learning Material",
-                subtitle: n.body || n.message || "A new resource has been uploaded for your course.",
-                actionUrl: n.action_url || "/student/resources",
-                createdAt: n.created_at || new Date().toISOString(),
-              });
-            }
-          } else if (isMeeting) {
-            const id = `notif-${n.id}`;
-            if (!seen.has(id)) {
-              seen.add(id);
-              items.push({
-                id,
-                category: "meeting",
-                type: "meeting",
-                title: n.title || "Live Class Scheduled",
-                subtitle: n.body || n.message || "A new live class session has been scheduled.",
-                actionUrl: n.action_url || "/student/live",
-                createdAt: n.created_at || new Date().toISOString(),
-              });
-            }
-          }
-        });
-
-        // Sort newest first and pick top 4
-        items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-        if (isMounted) {
-          setActivities(items.slice(0, 4));
-        }
-      } catch (error) {
-        console.error("Failed to load activity:", error);
-      } finally {
-        if (isMounted) setIsLoading(false);
       }
-    };
+    });
 
-    fetchActivity();
+    notifs.forEach((n: any) => {
+      const nType = String(n.type || n.notification_type || "").toLowerCase();
+      const eType = String(n.entity_type || "").toLowerCase();
+      const title = n.title || "";
+      const isResource =
+        nType.includes("resource") ||
+        eType === "video" ||
+        eType === "pdf" ||
+        eType === "resource" ||
+        title.toLowerCase().includes("resource") ||
+        title.toLowerCase().includes("pdf") ||
+        title.toLowerCase().includes("video");
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+      const isMeeting =
+        nType.includes("meeting") ||
+        nType.includes("live") ||
+        eType === "meeting" ||
+        title.toLowerCase().includes("meeting") ||
+        title.toLowerCase().includes("class");
+
+      if (isResource) {
+        const id = `notif-${n.id}`;
+        if (!seen.has(id)) {
+          seen.add(id);
+          items.push({
+            id,
+            category: "resource",
+            type: eType === "video" || title.toLowerCase().includes("video") ? "video" : "pdf",
+            title: n.title || "New Learning Material",
+            subtitle: n.body || n.message || "A new resource has been uploaded for your course.",
+            actionUrl: n.action_url || "/student/resources",
+            createdAt: n.created_at || new Date().toISOString(),
+          });
+        }
+      } else if (isMeeting) {
+        const id = `notif-${n.id}`;
+        if (!seen.has(id)) {
+          seen.add(id);
+          items.push({
+            id,
+            category: "meeting",
+            type: "meeting",
+            title: n.title || "Live Class Scheduled",
+            subtitle: n.body || n.message || "A new live class session has been scheduled.",
+            actionUrl: n.action_url || "/student/live",
+            createdAt: n.created_at || new Date().toISOString(),
+          });
+        }
+      }
+    });
+
+    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return items.slice(0, 4);
+  }, [meetingsQuery.data, notifsQuery.data]);
 
   const getIcon = (item: ActivityFeedItem) => {
     if (item.category === "meeting") {

@@ -38,6 +38,16 @@ GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 STATE_TTL_SECONDS = 600  # 10 minutes
 STATE_REDIS_PREFIX = "oauth_state:"
 
+_http_client: httpx.AsyncClient | None = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Return a shared httpx.AsyncClient for connection/TLS reuse across OAuth calls."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=15.0)
+    return _http_client
+
 
 @dataclass
 class GoogleUserInfo:
@@ -102,34 +112,34 @@ def build_auth_url(state: str) -> str:
 
 async def exchange_code_for_tokens(code: str) -> dict:
     """Exchange authorization code for Google tokens (access_token, id_token)."""
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.post(
-            GOOGLE_TOKEN_URL,
-            data={
-                "code": code,
-                "client_id": settings.GOOGLE_CLIENT_ID,
-                "client_secret": settings.GOOGLE_CLIENT_SECRET,
-                "redirect_uri": settings.GOOGLE_REDIRECT_URI,
-                "grant_type": "authorization_code",
-            },
-        )
-        if response.status_code != 200:
-            logger.error("Google token exchange failed: %s", response.text)
-            raise AuthenticationError("Failed to exchange Google authorization code.")
-        return response.json()
+    client = _get_http_client()
+    response = await client.post(
+        GOOGLE_TOKEN_URL,
+        data={
+            "code": code,
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "client_secret": settings.GOOGLE_CLIENT_SECRET,
+            "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+            "grant_type": "authorization_code",
+        },
+    )
+    if response.status_code != 200:
+        logger.error("Google token exchange failed: %s", response.text)
+        raise AuthenticationError("Failed to exchange Google authorization code.")
+    return response.json()
 
 
 async def get_google_user_info(id_token: str) -> GoogleUserInfo:
     """Verify Google ID token via Google's tokeninfo endpoint and extract user info."""
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.get(
-            GOOGLE_TOKENINFO_URL,
-            params={"id_token": id_token},
-        )
-        if response.status_code != 200:
-            logger.error("Google tokeninfo verification failed: %s", response.text)
-            raise AuthenticationError("Failed to verify Google identity token.")
-        info = response.json()
+    client = _get_http_client()
+    response = await client.get(
+        GOOGLE_TOKENINFO_URL,
+        params={"id_token": id_token},
+    )
+    if response.status_code != 200:
+        logger.error("Google tokeninfo verification failed: %s", response.text)
+        raise AuthenticationError("Failed to verify Google identity token.")
+    info = response.json()
 
     # Verify the token was issued for our application
     if info.get("aud") != settings.GOOGLE_CLIENT_ID:

@@ -170,7 +170,13 @@ class ReconnectingWebSocket {
       clearInterval(this.pingIntervalId);
       this.pingIntervalId = undefined;
     }
+    if (this.reconnectTimerId) {
+      clearTimeout(this.reconnectTimerId);
+      this.reconnectTimerId = undefined;
+    }
   }
+
+  private reconnectTimerId: ReturnType<typeof setTimeout> | undefined = undefined;
 
   private attemptReconnect() {
     if (this.reconnectAttempts < this.maxReconnectAttempts) {
@@ -180,7 +186,10 @@ class ReconnectingWebSocket {
         this.maxReconnectDelay
       );
       this.reconnectAttempts++;
-      setTimeout(() => this.connect(), delay);
+      if (this.reconnectTimerId) {
+        clearTimeout(this.reconnectTimerId);
+      }
+      this.reconnectTimerId = setTimeout(() => this.connect(), delay);
     }
   }
 

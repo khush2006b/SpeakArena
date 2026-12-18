@@ -209,11 +209,10 @@ class CourseRepository:
         sort_col = getattr(Course, sort_by, Course.created_at)
         order = desc(sort_col) if sort_order == "desc" else sort_col
 
-        # Data query
+        # Data query (avoid loading all CourseEnrollment rows; total_enrollments is maintained on Course)
         data_stmt = (
             select(Course)
             .where(and_(*conditions))
-            .options(selectinload(Course.enrollments))
             .order_by(order)
             .offset((page - 1) * page_size)
             .limit(page_size)
@@ -1211,75 +1210,51 @@ class AnalyticsRepository:
             "PAID",
         ]
 
-        # All captured payments for teacher's courses
-        base_stmt = (
-            select(func.coalesce(func.sum(Payment.amount), 0).label("total"))
-            .join(Course, Course.id == Payment.course_id)
-            .where(
-                Course.teacher_id == teacher_id,
-                Payment.status.in_(success_statuses),
-            )
+        pending_statuses = ["created", "CREATED", "pending", "PENDING", "authorized", "AUTHORIZED", "processing"]
+        refund_statuses = ["refunded", "REFUNDED"]
+        refund_sub_statuses = ["processed", "PROCESSED", "full", "FULL", "partial", "PARTIAL"]
+        effective_ts = func.coalesce(Payment.captured_at, Payment.created_at)
+
+        is_success = Payment.status.in_(success_statuses)
+        is_pending = Payment.status.in_(pending_statuses)
+        is_refund = or_(
+            Payment.status.in_(refund_statuses),
+            Payment.refund_status.in_(refund_sub_statuses),
         )
 
-        total = float((await self._db.execute(base_stmt)).scalar_one() or 0.0)
-
-        today_stmt = base_stmt.where(func.coalesce(Payment.captured_at, Payment.created_at) >= today_start)
-        today = float((await self._db.execute(today_stmt)).scalar_one() or 0.0)
-
-        month_stmt = base_stmt.where(func.coalesce(Payment.captured_at, Payment.created_at) >= month_start)
-        this_month = float((await self._db.execute(month_stmt)).scalar_one() or 0.0)
-
-        # Count successful transactions
-        count_stmt = (
-            select(func.count(Payment.id))
-            .join(Course, Course.id == Payment.course_id)
-            .where(
-                Course.teacher_id == teacher_id,
-                Payment.status.in_(success_statuses),
-            )
-        )
-        total_transactions = int((await self._db.execute(count_stmt)).scalar_one() or 0)
-
-        # Count pending / processing
-        pending_stmt = (
+        # Single aggregated query instead of 6 sequential roundtrips
+        agg_stmt = (
             select(
-                func.coalesce(func.sum(Payment.amount), 0).label("pending_amount"),
-                func.count(Payment.id).label("pending_count"),
+                func.coalesce(func.sum(case((is_success, Payment.amount), else_=0)), 0).label("total"),
+                func.coalesce(
+                    func.sum(case((and_(is_success, effective_ts >= today_start), Payment.amount), else_=0)),
+                    0,
+                ).label("today"),
+                func.coalesce(
+                    func.sum(case((and_(is_success, effective_ts >= month_start), Payment.amount), else_=0)),
+                    0,
+                ).label("this_month"),
+                func.count(case((is_success, Payment.id), else_=None)).label("total_transactions"),
+                func.coalesce(func.sum(case((is_pending, Payment.amount), else_=0)), 0).label("pending_amount"),
+                func.coalesce(
+                    func.sum(
+                        case((is_refund, func.coalesce(Payment.refund_amount, Payment.amount)), else_=0)
+                    ),
+                    0,
+                ).label("refund_amount"),
             )
             .join(Course, Course.id == Payment.course_id)
-            .where(
-                Course.teacher_id == teacher_id,
-                Payment.status.in_(["created", "CREATED", "pending", "PENDING", "authorized", "AUTHORIZED", "processing"]),
-            )
+            .where(Course.teacher_id == teacher_id)
         )
-        pending_row = (await self._db.execute(pending_stmt)).one()
-        pending_amount = float(pending_row.pending_amount or 0.0)
-
-        # Count refunds
-        refund_stmt = (
-            select(
-                func.coalesce(func.sum(func.coalesce(Payment.refund_amount, Payment.amount)), 0).label("refund_amount"),
-                func.count(Payment.id).label("refund_count"),
-            )
-            .join(Course, Course.id == Payment.course_id)
-            .where(
-                Course.teacher_id == teacher_id,
-                or_(
-                    Payment.status.in_(["refunded", "REFUNDED"]),
-                    Payment.refund_status.in_(["processed", "PROCESSED", "full", "FULL", "partial", "PARTIAL"]),
-                ),
-            )
-        )
-        refund_row = (await self._db.execute(refund_stmt)).one()
-        refund_amount = float(refund_row.refund_amount or 0.0)
+        row = (await self._db.execute(agg_stmt)).one()
 
         return {
-            "today": round(today, 2),
-            "this_month": round(this_month, 2),
-            "total": round(total, 2),
-            "pending_payouts": round(pending_amount, 2),
-            "refunds": round(refund_amount, 2),
-            "total_transactions": total_transactions,
+            "today": round(float(row.today or 0.0), 2),
+            "this_month": round(float(row.this_month or 0.0), 2),
+            "total": round(float(row.total or 0.0), 2),
+            "pending_payouts": round(float(row.pending_amount or 0.0), 2),
+            "refunds": round(float(row.refund_amount or 0.0), 2),
+            "total_transactions": int(row.total_transactions or 0),
             "currency": "INR",
         }
 
@@ -1384,6 +1359,11 @@ class AnalyticsRepository:
                 Course.id.label("course_id"),
                 Course.title.label("title"),
                 func.count(func.distinct(CourseEnrollment.id)).label("total_enrollments"),
+                func.count(
+                    func.distinct(
+                        case((CourseEnrollment.completed_at.is_not(None), CourseEnrollment.id), else_=None)
+                    )
+                ).label("completed_count"),
                 func.coalesce(func.sum(case((Payment.status.in_(success_statuses), Payment.amount), else_=0)), 0).label("total_revenue"),
                 func.coalesce(func.avg(CourseEnrollment.progress_percentage), 0).label(
                     "average_progress"
@@ -1405,11 +1385,7 @@ class AnalyticsRepository:
         results = []
         for r in rows:
             total = r.total_enrollments or 0
-            completed_stmt = select(func.count(CourseEnrollment.id)).where(
-                CourseEnrollment.course_id == r.course_id,
-                CourseEnrollment.completed_at.is_not(None),
-            )
-            completed: int = (await self._db.execute(completed_stmt)).scalar_one()
+            completed: int = int(r.completed_count or 0)
             completion_rate = (completed / total * 100) if total > 0 else 0.0
 
             results.append(

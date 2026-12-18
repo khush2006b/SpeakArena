@@ -204,6 +204,17 @@ class DashboardService:
         Returns:
             dict: All dashboard stats and recent activity.
         """
+        import orjson
+        from app.core.utils.response import _orjson_default
+
+        cache_key = f"teacher:dashboard:{self._teacher.id}"
+        try:
+            cached = await self._redis.get(cache_key)
+            if cached:
+                return orjson.loads(cached)
+        except Exception:
+            pass
+
         revenue = await self._analytics.get_revenue_stats(self._teacher.id)
         total_students = await self._analytics.get_total_students(self._teacher.id)
         total_courses = await self._courses.count_by_teacher(self._teacher.id)
@@ -220,7 +231,7 @@ class DashboardService:
             self._teacher.id, limit=5
         )
 
-        return {
+        payload = {
             "revenue": revenue,
             "total_students": total_students,
             "total_courses": total_courses,
@@ -253,6 +264,17 @@ class DashboardService:
             "recent_payments": recent_payments,
             "course_count_by_status": status_counts,
         }
+
+        try:
+            await self._redis.set(
+                cache_key,
+                orjson.dumps(payload, default=_orjson_default).decode("utf-8"),
+                ex=60,
+            )
+        except Exception:
+            pass
+
+        return payload
 
 
 # ===========================================================================

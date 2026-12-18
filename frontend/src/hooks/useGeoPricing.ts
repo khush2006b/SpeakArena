@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/services/api/client";
 
 export interface GeoPricingState {
@@ -13,68 +14,49 @@ export interface GeoPricingState {
   formatOriginalPrice: (inrOrigPrice?: number | null, usdOrigPrice?: number | null) => string | null;
 }
 
+function getTimezoneGeoFallback(): { country: string; isIndia: boolean; currency: "INR" | "USD" } {
+  let isIndia = true;
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    isIndia =
+      tz.includes("Calcutta") ||
+      tz.includes("Kolkata") ||
+      tz.includes("Asia/Kolkata") ||
+      tz.includes("IST");
+  } catch {
+    isIndia = true;
+  }
+  return {
+    country: isIndia ? "IN" : "US",
+    isIndia,
+    currency: isIndia ? "INR" : "USD",
+  };
+}
+
 export function useGeoPricing(): GeoPricingState {
-  const [state, setState] = React.useState<{
-    country: string;
-    isIndia: boolean;
-    currency: "INR" | "USD";
-    isLoading: boolean;
-  }>(() => {
-    let isIndia = true;
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-      isIndia =
-        tz.includes("Calcutta") ||
-        tz.includes("Kolkata") ||
-        tz.includes("Asia/Kolkata") ||
-        tz.includes("IST");
-    } catch {
-      isIndia = true;
-    }
-    return {
-      country: isIndia ? "IN" : "US",
-      isIndia,
-      currency: isIndia ? "INR" : "USD",
-      isLoading: true,
-    };
+  const fallback = React.useMemo(() => getTimezoneGeoFallback(), []);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["payments", "geo"],
+    queryFn: async () => {
+      const res = await apiClient.get("/api/v1/payments/geo");
+      return res.data?.data ?? res.data;
+    },
+    staleTime: 30 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+    retry: 0,
   });
 
-  React.useEffect(() => {
-    let isMounted = true;
-
-    apiClient
-      .get("/api/v1/payments/geo")
-      .then((res) => {
-        if (!isMounted) return;
-        const data = res.data?.data ?? res.data;
-        if (data && typeof data.is_india === "boolean") {
-          setState({
-            country: data.country || (data.is_india ? "IN" : "US"),
-            isIndia: data.is_india,
-            currency: data.is_india ? "INR" : "USD",
-            isLoading: false,
-          });
-        } else {
-          setState((prev) => ({ ...prev, isLoading: false }));
-        }
-      })
-      .catch(() => {
-        if (isMounted) {
-          setState((prev) => ({ ...prev, isLoading: false }));
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const isIndia = typeof data?.is_india === "boolean" ? data.is_india : fallback.isIndia;
+  const country = data?.country || (isIndia ? "IN" : "US");
+  const currency: "INR" | "USD" = isIndia ? "INR" : "USD";
 
   const formatPrice = React.useCallback(
     (inrPrice?: number | null, usdPrice?: number | null): string => {
       const numInr = inrPrice != null ? Number(inrPrice) : 0;
       if (numInr === 0) return "Free";
 
-      if (state.currency === "USD") {
+      if (currency === "USD") {
         const numUsd = usdPrice != null && Number(usdPrice) > 0
           ? Number(usdPrice)
           : Math.max(Math.ceil(numInr / 80), 1);
@@ -83,12 +65,12 @@ export function useGeoPricing(): GeoPricingState {
 
       return `₹${numInr.toLocaleString("en-IN")}`;
     },
-    [state.currency]
+    [currency]
   );
 
   const formatOriginalPrice = React.useCallback(
     (inrOrigPrice?: number | null, usdOrigPrice?: number | null): string | null => {
-      if (state.currency === "USD") {
+      if (currency === "USD") {
         if (usdOrigPrice != null && Number(usdOrigPrice) > 0) {
           return `$${Number(usdOrigPrice)}`;
         }
@@ -100,15 +82,15 @@ export function useGeoPricing(): GeoPricingState {
       }
       return null;
     },
-    [state.currency]
+    [currency]
   );
 
   return {
-    country: state.country,
-    isIndia: state.isIndia,
-    currency: state.currency,
-    currencySymbol: state.currency === "USD" ? "$" : "₹",
-    isLoading: state.isLoading,
+    country,
+    isIndia,
+    currency,
+    currencySymbol: currency === "USD" ? "$" : "₹",
+    isLoading,
     formatPrice,
     formatOriginalPrice,
   };

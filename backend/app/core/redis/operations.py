@@ -54,6 +54,17 @@ async def set_str(
         return False
 
 
+async def get_many_str(client: Redis, *keys: str) -> list[str | None]:
+    """Get multiple string values in a single Redis MGET roundtrip."""
+    if not keys:
+        return []
+    try:
+        return list(await client.mget(*keys))  # type: ignore[return-value]
+    except RedisError as exc:
+        logger.error("Redis MGET failed keys=%r: %s", keys, exc)
+        return [None] * len(keys)
+
+
 async def get_str(client: Redis, key: str) -> str | None:
     """Get a string value from Redis.
 

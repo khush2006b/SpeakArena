@@ -94,7 +94,16 @@ def resolve_course_thumbnail_url(c) -> str | None:
             ts_param = f"?v={int(updated_at.timestamp())}"
         except Exception:
             pass
-    if getattr(c, "thumbnail_data", None) is not None:
+    has_db_thumbnail = getattr(c, "thumbnail_mime", None) is not None
+    if not has_db_thumbnail:
+        try:
+            from sqlalchemy import inspect as sa_inspect
+            insp = sa_inspect(c)
+            if insp and "thumbnail_data" not in insp.unloaded:
+                has_db_thumbnail = getattr(c, "thumbnail_data", None) is not None
+        except Exception:
+            pass
+    if has_db_thumbnail:
         return f"https://speakarena.onrender.com/api/v1/teacher/courses/{c.id}/thumbnail{ts_param}"
     r2_key = getattr(c, "thumbnail_r2_key", None)
     if r2_key:
@@ -605,7 +614,6 @@ async def upload_thumbnail_direct(
     if settings.R2_ACCESS_KEY_ID and settings.R2_SECRET_ACCESS_KEY and settings.R2_BUCKET_NAME:
         def _try_r2_upload() -> None:
             try:
-                _get_s3_client.cache_clear()
                 client = _get_s3_client()
                 client.put_object(
                     Bucket=settings.R2_BUCKET_NAME,
@@ -639,16 +647,20 @@ async def get_course_thumbnail_media(
     course_id: uuid.UUID,
     db: AsyncSession = Depends(get_db_session),
 ):
+    from sqlalchemy import select
     from app.models.course import Course
+    from app.core.exceptions.errors import NotFoundError
     from fastapi.responses import Response
-    course = await db.get(Course, course_id)
-    if not course or course.thumbnail_data is None:
+
+    stmt = select(Course.thumbnail_data, Course.thumbnail_mime).where(Course.id == course_id)
+    row = (await db.execute(stmt)).one_or_none()
+    if not row or row.thumbnail_data is None:
         raise NotFoundError("Course thumbnail not found.")
     return Response(
-        content=bytes(course.thumbnail_data),
-        media_type=course.thumbnail_mime or "image/jpeg",
+        content=bytes(row.thumbnail_data),
+        media_type=row.thumbnail_mime or "image/jpeg",
         headers={
-            "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
+            "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
             "Access-Control-Allow-Origin": "*",
         },
     )

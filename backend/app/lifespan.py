@@ -178,6 +178,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         "ALTER TABLE chat_rooms DROP CONSTRAINT IF EXISTS chat_rooms_course_id_key;",
         "DROP INDEX IF EXISTS ix_chat_rooms_course_id;",
         "CREATE INDEX IF NOT EXISTS ix_chat_rooms_course_id ON chat_rooms(course_id);",
+        # ── Missing performance indexes ──────────────────────────────────────────
+        "CREATE INDEX IF NOT EXISTS ix_content_progress_student_video ON content_progress(student_id, video_id);",
+        "CREATE INDEX IF NOT EXISTS ix_content_progress_student_pdf ON content_progress(student_id, pdf_id);",
+        "CREATE INDEX IF NOT EXISTS ix_course_enrollments_student_status_expires ON course_enrollments(student_id, status, expires_at);",
     ]
 
     # One-time data fix: videos stuck in 'uploading' status because the
@@ -237,31 +241,63 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     ]
 
     try:
-        async with engine.begin() as conn:
-            await conn.execute(text("SELECT 1"))
-            try:
-                await conn.execute(text("SELECT pg_advisory_xact_lock(777888999)"))
-            except Exception:
-                pass
-            await conn.run_sync(Base.metadata.create_all)
+        # Fast-path check: if the latest patched columns and indexes already exist,
+        # skip Base.metadata.create_all and all 78 DDL patches on cold starts / worker boots.
+        schema_ready = False
+        async with engine.connect() as conn:
+            check_res = await conn.execute(
+                text(
+                    """
+                    SELECT (
+                        SELECT COUNT(*) FROM information_schema.columns
+                        WHERE (table_name = 'courses' AND column_name = 'thumbnail_mime')
+                           OR (table_name = 'content_progress' AND column_name = 'completed_at')
+                           OR (table_name = 'chat_rooms' AND column_name = 'is_announcement_only')
+                           OR (table_name = 'notifications' AND column_name = 'actor_id')
+                           OR (table_name = 'session_attendance' AND column_name = 'is_late')
+                    ) >= 5 AND EXISTS (
+                        SELECT 1 FROM pg_indexes WHERE indexname = 'ix_content_progress_student_video'
+                    )
+                    """
+                )
+            )
+            schema_ready = bool(check_res.scalar())
 
-        for patch_sql in _schema_patches:
-            try:
-                async with engine.begin() as conn:
-                    await conn.execute(text(patch_sql))
-            except Exception as patch_exc:
-                logger.warning("Schema patch skipped (%s): %s", patch_sql[:60], patch_exc)
+        if not schema_ready:
+            async with engine.begin() as conn:
+                await conn.execute(text("SELECT 1"))
+                try:
+                    await conn.execute(text("SELECT pg_advisory_xact_lock(777888999)"))
+                except Exception:
+                    pass
+                await conn.run_sync(Base.metadata.create_all)
 
-        for fix_sql in _data_fix_patches:
-            try:
-                async with engine.begin() as conn:
-                    result = await conn.execute(text(fix_sql))
-                    if result.rowcount:
-                        logger.info("Data fix applied: %d row(s) updated.", result.rowcount)
-            except Exception as fix_exc:
-                logger.warning("Data fix skipped: %s", fix_exc)
+            for patch_sql in _schema_patches:
+                try:
+                    async with engine.begin() as conn:
+                        await conn.execute(text(patch_sql))
+                except Exception as patch_exc:
+                    logger.warning("Schema patch skipped (%s): %s", patch_sql[:60], patch_exc)
 
-        logger.info("Database connection and schema initialization complete.")
+        # Run startup data-fix patches at most once every 10 minutes across all workers
+        run_data_fixes = True
+        try:
+            pool = RedisClient.get_pool()
+            run_data_fixes = bool(await pool.set("app:startup_data_fixes_lock", "1", ex=600, nx=True))
+        except Exception:
+            pass
+
+        if run_data_fixes:
+            for fix_sql in _data_fix_patches:
+                try:
+                    async with engine.begin() as conn:
+                        result = await conn.execute(text(fix_sql))
+                        if result.rowcount:
+                            logger.info("Data fix applied: %d row(s) updated.", result.rowcount)
+                except Exception as fix_exc:
+                    logger.warning("Data fix skipped: %s", fix_exc)
+
+        logger.info("Database connection and schema initialization complete (fast_path=%s).", schema_ready)
     except Exception as exc:
         logger.critical("Database connectivity check failed: %s", exc, exc_info=True)
         raise

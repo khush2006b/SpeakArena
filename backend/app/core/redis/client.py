@@ -63,9 +63,9 @@ class RedisClient:
             encoding="utf-8",
             decode_responses=True,
             max_connections=settings.REDIS_MAX_CONNECTIONS,
-            socket_timeout=10.0,
-            socket_connect_timeout=10.0,
-            retry_on_timeout=True,
+            socket_timeout=2.5,
+            socket_connect_timeout=2.5,
+            retry_on_timeout=False,
             health_check_interval=30,
             ssl_cert_reqs=None,
         )

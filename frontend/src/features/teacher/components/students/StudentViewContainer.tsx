@@ -1,11 +1,16 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStudentStore } from "@/stores/student.store";
 import { StudentTable } from "./StudentTable";
 import { StudentGrid } from "./StudentGrid";
-import { StudentAnalytics } from "./StudentAnalytics";
+
+const StudentAnalytics = dynamic(
+  () => import("./StudentAnalytics").then((m) => m.StudentAnalytics),
+  { ssr: false }
+);
 
 export function StudentViewContainer() {
   const viewMode = useStudentStore((state) => state.viewMode);

@@ -1,12 +1,14 @@
 import { Metadata } from "next";
+import dynamic from "next/dynamic";
 import { FinanceHeader } from "@/features/teacher/components/finance/FinanceHeader";
 import { FinanceKPIs } from "@/features/teacher/components/finance/FinanceKPIs";
 import { BusinessInsights } from "@/features/teacher/components/finance/BusinessInsights";
-import RevenueCharts from "@/features/teacher/components/finance/RevenueCharts";
-import PaymentDistribution from "@/features/teacher/components/finance/PaymentDistribution";
 import GeographicalMap from "@/features/teacher/components/finance/GeographicalMap";
 import TransactionTable from "@/features/teacher/components/finance/TransactionTable";
 import TransactionDrawer from "@/features/teacher/components/finance/TransactionDrawer";
+
+const RevenueCharts = dynamic(() => import("@/features/teacher/components/finance/RevenueCharts"));
+const PaymentDistribution = dynamic(() => import("@/features/teacher/components/finance/PaymentDistribution"));
 
 export const metadata: Metadata = {
   title: "Revenue & Payments",

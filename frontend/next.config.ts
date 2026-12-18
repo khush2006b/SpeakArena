@@ -10,6 +10,21 @@ const nextConfig: NextConfig = {
   // Strict mode for catching React bugs early
   reactStrictMode: true,
 
+  // Tree-shake barrel exports from heavy icon/chart/UI libraries
+  experimental: {
+    optimizePackageImports: [
+      "lucide-react",
+      "recharts",
+      "date-fns",
+      "framer-motion",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-select",
+      "@radix-ui/react-tabs",
+      "@radix-ui/react-tooltip",
+    ],
+  },
+
   // Don't fail the build on TypeScript or ESLint errors in test files
   typescript: { ignoreBuildErrors: true },
   eslint: { ignoreDuringBuilds: true },

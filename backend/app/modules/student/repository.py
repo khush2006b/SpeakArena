@@ -65,6 +65,9 @@ from app.models.video import Video
 # Auto-Unenrollment Helper
 # ===========================================================================
 
+_UNENROLL_THROTTLE_SECONDS = 300
+_unenroll_last_run: dict[tuple[Optional[uuid.UUID], Optional[uuid.UUID]], float] = {}
+
 
 async def auto_unenroll_expired_enrollments(
     db: AsyncSession,
@@ -73,14 +76,22 @@ async def auto_unenroll_expired_enrollments(
 ) -> int:
     """Automatically unenroll any students who have crossed the 30-day batch period.
 
-    An enrollment is considered expired when:
-    - enrolled_at <= NOW() - INTERVAL '30 days'
-    - OR (expires_at IS NOT NULL AND expires_at <= NOW())
-
-    When expired:
-    - Course.total_enrollments is decremented
-    - The CourseEnrollment record is permanently deleted
+    Throttled per (student_id, course_id) scope to run at most once every 5 minutes
+    so read endpoints don't pay extra write/lookup queries on every request (active
+    read queries already filter by enrolled_at/expires_at).
     """
+    import time
+    from sqlalchemy import delete
+
+    scope_key = (student_id, course_id)
+    now_mono = time.monotonic()
+    last_ts = _unenroll_last_run.get(scope_key)
+    if last_ts is not None and (now_mono - last_ts) < _UNENROLL_THROTTLE_SECONDS:
+        return 0
+    _unenroll_last_run[scope_key] = now_mono
+    if len(_unenroll_last_run) > 2000:
+        _unenroll_last_run.clear()
+
     try:
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(days=30)
@@ -96,29 +107,28 @@ async def auto_unenroll_expired_enrollments(
         if course_id:
             conditions.append(CourseEnrollment.course_id == course_id)
 
-        stmt = select(CourseEnrollment).where(and_(*conditions))
-        expired_enrollments = (await db.execute(stmt)).scalars().all()
-
-        if not expired_enrollments:
+        # Aggregate expired count per course in SQL, then bulk-delete
+        expired_counts_stmt = (
+            select(CourseEnrollment.course_id, func.count(CourseEnrollment.id).label("cnt"))
+            .where(and_(*conditions))
+            .group_by(CourseEnrollment.course_id)
+        )
+        expired_rows = (await db.execute(expired_counts_stmt)).all()
+        if not expired_rows:
             return 0
 
-        # Decrement total_enrollments on each affected course
-        course_counts: dict[uuid.UUID, int] = {}
-        for e in expired_enrollments:
-            if e.course_id:
-                course_counts[e.course_id] = course_counts.get(e.course_id, 0) + 1
+        total_deleted = sum(int(r.cnt) for r in expired_rows)
+        for r in expired_rows:
+            if r.course_id:
+                await db.execute(
+                    update(Course)
+                    .where(Course.id == r.course_id)
+                    .values(total_enrollments=func.greatest(0, Course.total_enrollments - int(r.cnt)))
+                )
 
-        for c_id, cnt in course_counts.items():
-            course = (await db.execute(select(Course).where(Course.id == c_id))).scalar_one_or_none()
-            if course and course.total_enrollments:
-                course.total_enrollments = max(0, course.total_enrollments - cnt)
-
-        # Delete expired enrollments
-        for e in expired_enrollments:
-            await db.delete(e)
-
+        await db.execute(delete(CourseEnrollment).where(and_(*conditions)))
         await db.flush()
-        return len(expired_enrollments)
+        return total_deleted
     except Exception as exc:
         import logging
         logging.getLogger(__name__).warning("auto_unenroll_expired_enrollments warning: %s", exc)
@@ -476,10 +486,20 @@ class StudentCourseRepository:
         count_stmt = select(func.count(Course.id)).where(and_(*conditions))
         total: int = (await self._db.execute(count_stmt)).scalar_one()
 
+        active_count_sub = (
+            select(func.count(CourseEnrollment.id))
+            .where(
+                CourseEnrollment.course_id == Course.id,
+                CourseEnrollment.status == EnrollmentStatus.ACTIVE,
+            )
+            .correlate(Course)
+            .scalar_subquery()
+            .label("active_enrolled_count")
+        )
+
         data_stmt = (
-            select(Course, User.full_name.label("teacher_name"))
+            select(Course, User.full_name.label("teacher_name"), active_count_sub)
             .join(User, User.id == Course.teacher_id)
-            .options(selectinload(Course.enrollments))
             .where(and_(*conditions))
             .order_by(Course.created_at.desc())
             .offset((page - 1) * page_size)
@@ -491,7 +511,7 @@ class StudentCourseRepository:
         for r in rows:
             c: Course = r[0]
             teacher_name: str = r[1] or "Paras (Construction)"
-            active_enrolled_count = len([e for e in (c.enrollments or []) if e.status == EnrollmentStatus.ACTIVE]) if c.enrollments is not None else (c.total_enrollments or 0)
+            active_enrolled_count = int(r[2] or 0)
             items.append({
                 "id": str(c.id),
                 "course_id": str(c.id),

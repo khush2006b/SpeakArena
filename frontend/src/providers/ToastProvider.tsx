@@ -13,8 +13,6 @@
 "use client";
 
 import { useNotificationsStore } from "@/stores/notifications.store";
-import { AnimatePresence, motion } from "framer-motion";
-import { toastVariants } from "@/animations/presets";
 import {
   CheckCircle2,
   XCircle,
@@ -61,14 +59,9 @@ function ToastItem({ toast }: { toast: Toast }) {
   const isLoading = toast.variant === "loading";
 
   return (
-    <motion.div
-      layout
-      variants={toastVariants}
-      initial="hidden"
-      animate="visible"
-      exit="exit"
+    <div
       className={cn(
-        "pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border p-4 shadow-lg",
+        "pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border p-4 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200",
         styles.container,
       )}
       role="alert"
@@ -93,7 +86,7 @@ function ToastItem({ toast }: { toast: Toast }) {
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       )}
-    </motion.div>
+    </div>
   );
 }
 
@@ -107,11 +100,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         aria-label="Notifications"
         className="pointer-events-none fixed bottom-4 right-4 z-[100] flex flex-col items-end gap-2"
       >
-        <AnimatePresence mode="popLayout" initial={false}>
-          {toasts.map((toast) => (
-            <ToastItem key={toast.id} toast={toast} />
-          ))}
-        </AnimatePresence>
+        {toasts.map((toast) => (
+          <ToastItem key={toast.id} toast={toast} />
+        ))}
       </div>
     </>
   );

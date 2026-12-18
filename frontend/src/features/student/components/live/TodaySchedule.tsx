@@ -5,7 +5,6 @@ import { format, parseISO } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Video, Calendar, Clock, Loader2, User } from "lucide-react";
 import { motion } from "framer-motion";
-import { apiClient } from "@/services/api/client";
 
 import { getMeetingStatus } from "@/lib/utils";
 
@@ -41,34 +40,19 @@ export function TodaySchedule({ onJoinClick, meetings }: TodayScheduleProps) {
     : "Paras (Construction)";
 
   const [countdown, setCountdown] = React.useState<string>("");
-  const [attendance, setAttendance] = React.useState({ percentage: 0, present: 0, late: 0, absent: 0 });
-  const [isLoading, setIsLoading] = React.useState(true);
-
-  React.useEffect(() => {
-    const fetchAttendance = async () => {
-      try {
-        const res = await apiClient.get('/api/v1/meetings?page=1&page_size=50');
-        const items = res.data?.items ?? res.data?.data ?? res.data ?? [];
-        
-        let present = 0, late = 0, absent = 0;
-        items.forEach((m: any) => {
-          const status = m.attendance_status?.toUpperCase();
-          if (status === 'PRESENT') present++;
-          else if (status === 'LATE') late++;
-          else if (status === 'ABSENT') absent++;
-        });
-
-        const total = present + late + absent;
-        const percentage = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
-        setAttendance({ percentage, present, late, absent });
-      } catch (error) {
-        // Ignore error and use default 0s
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchAttendance();
-  }, []);
+  const isLoading = false;
+  const attendance = React.useMemo(() => {
+    let present = 0, late = 0, absent = 0;
+    (meetings || []).forEach((m: any) => {
+      const status = (m.attendance_status || m.attendanceStatus)?.toUpperCase();
+      if (status === "PRESENT") present++;
+      else if (status === "LATE") late++;
+      else if (status === "ABSENT") absent++;
+    });
+    const total = present + late + absent;
+    const percentage = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
+    return { percentage, present, late, absent };
+  }, [meetings]);
 
   React.useEffect(() => {
     if (!nextClass || nextClassStatus === "LIVE") return;

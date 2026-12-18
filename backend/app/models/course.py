@@ -139,7 +139,7 @@ class Course(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
         String(512), nullable=True, default=None
     )
     thumbnail_data: Mapped[Optional[bytes]] = mapped_column(
-        LargeBinary, nullable=True, default=None
+        LargeBinary, nullable=True, default=None, deferred=True
     )
     thumbnail_mime: Mapped[Optional[str]] = mapped_column(
         String(64), nullable=True, default=None
@@ -238,7 +238,7 @@ class Course(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
         "CourseCategory",
         back_populates="course",
         cascade="all, delete-orphan",
-        lazy="selectin",
+        lazy="raise",
     )
     enrollments: Mapped[list[CourseEnrollment]] = relationship(
         "CourseEnrollment",
@@ -270,7 +270,7 @@ class Course(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
         "ChatRoom",
         primaryjoin="and_(Course.id == foreign(ChatRoom.course_id), ChatRoom.room_type == 'general')",
         uselist=False,
-        lazy="selectin",
+        lazy="raise",
         viewonly=True,
     )
 

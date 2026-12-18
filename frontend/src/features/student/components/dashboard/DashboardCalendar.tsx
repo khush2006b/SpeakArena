@@ -5,34 +5,17 @@ import { Calendar as CalendarIcon, ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { apiClient } from "@/services/api/client";
+import { useStudentMeetingsRaw } from "@/hooks/queries/useStudentDashboardQueries";
 
 import { getMeetingStatus } from "@/lib/utils";
 
 export function DashboardCalendar() {
-  const [allMeetings, setAllMeetings] = React.useState<any[]>([]);
+  const { data: allMeetings = [], isLoading } = useStudentMeetingsRaw(20);
   const [nowMs, setNowMs] = React.useState<number>(Date.now());
-  const [isLoading, setIsLoading] = React.useState(true);
 
+  // 15s real-time timer ticker
   React.useEffect(() => {
-    const fetchMeetings = async () => {
-      try {
-        const res = await apiClient.get("/api/v1/meetings?page=1&page_size=20");
-        const data = res.data?.data || res.data || [];
-        const items: any[] = Array.isArray(data) ? data : (data.items || []);
-        setAllMeetings(items);
-      } catch (error) {
-        // ignore
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchMeetings();
-  }, []);
-
-  // 5s real-time timer ticker
-  React.useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 5000);
+    const timer = setInterval(() => setNowMs(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
 

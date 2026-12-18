@@ -4,7 +4,7 @@ import * as React from "react";
 import { Video, Calendar, User, Loader2, BookOpen } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { apiClient } from "@/services/api/client";
+import { useStudentMeetingsRaw } from "@/hooks/queries/useStudentDashboardQueries";
 
 import { useJoinMeeting } from "@/hooks/queries/useMeetingQueries";
 import { toast } from "sonner";
@@ -16,9 +16,8 @@ import { getMeetingStatus } from "@/lib/utils";
 
 export function NextLiveClassCard() {
   const { hasUnread } = useChatStore();
-  const [allMeetings, setAllMeetings] = React.useState<any[]>([]);
+  const { data: allMeetings = [], isLoading } = useStudentMeetingsRaw(20);
   const [nowMs, setNowMs] = React.useState<number>(Date.now());
-  const [isLoading, setIsLoading] = React.useState(true);
   const joinMutation = useJoinMeeting();
 
   const handleJoin = (meeting: any) => {
@@ -41,28 +40,11 @@ export function NextLiveClassCard() {
     });
   };
 
-  // 1. Fetch meeting list
-  React.useEffect(() => {
-    const fetchMeetings = async () => {
-      try {
-        const res = await apiClient.get("/api/v1/meetings?page=1&page_size=20");
-        const data = res.data?.data || res.data || [];
-        const items: any[] = Array.isArray(data) ? data : (data.items || []);
-        setAllMeetings(items);
-      } catch (error) {
-        // ignore
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchMeetings();
-  }, []);
-
-  // 2. Real-time timer ticker (updates every 5s so status transitions LIVE -> ENDED automatically)
+  // 2. Real-time timer ticker (updates every 15s so status transitions LIVE -> ENDED automatically)
   React.useEffect(() => {
     const timer = setInterval(() => {
       setNowMs(Date.now());
-    }, 5000);
+    }, 15000);
     return () => clearInterval(timer);
   }, []);
 

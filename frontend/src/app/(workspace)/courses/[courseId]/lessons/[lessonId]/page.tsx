@@ -1,16 +1,24 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 
 import { WorkspaceHeader } from "@/features/student/components/workspace/WorkspaceHeader";
 import { WorkspaceBottomNav } from "@/features/student/components/workspace/WorkspaceBottomNav";
 import { LessonInformation } from "@/features/student/components/workspace/LessonInformation";
 import { VideoPlayer } from "@/features/student/components/workspace/player/VideoPlayer";
-import { PdfWorkspace } from "@/features/student/components/workspace/pdf/PdfWorkspace";
-import { DiscussionWorkspace } from "@/features/student/components/workspace/discussion/DiscussionWorkspace";
 import { MobileWorkspaceToolbar } from "@/features/student/components/workspace/mobile/MobileWorkspaceToolbar";
 import { MobileCurriculumDrawer } from "@/features/student/components/workspace/mobile/MobileCurriculumDrawer";
 import { Button } from "@/components/ui/button";
+
+const PdfWorkspace = dynamic(
+  () => import("@/features/student/components/workspace/pdf/PdfWorkspace").then((m) => m.PdfWorkspace),
+  { ssr: false }
+);
+const DiscussionWorkspace = dynamic(
+  () => import("@/features/student/components/workspace/discussion/DiscussionWorkspace").then((m) => m.DiscussionWorkspace),
+  { ssr: false }
+);
 
 
 

@@ -24,6 +24,8 @@ Security note:
 
 from __future__ import annotations
 
+import asyncio
+
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
@@ -62,6 +64,16 @@ def hash_password(plain_password: str) -> str:
             Example prefix: ``$argon2id$v=19$m=65536,t=3,p=4$...``
     """
     return _hasher.hash(plain_password)
+
+
+async def hash_password_async(plain_password: str) -> str:
+    """Offload Argon2id password hashing to a worker thread so the event loop stays responsive."""
+    return await asyncio.to_thread(hash_password, plain_password)
+
+
+async def verify_password_async(plain_password: str, hashed_password: str) -> bool:
+    """Offload Argon2id password verification to a worker thread so the event loop stays responsive."""
+    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

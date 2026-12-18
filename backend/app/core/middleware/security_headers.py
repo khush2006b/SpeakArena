@@ -72,5 +72,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         """
         response: Response = await call_next(request)  # type: ignore[arg-type]
         for header_name, header_value in self._SECURITY_HEADERS.items():
+            # Preserve explicit Cache-Control set by media/static endpoints
+            if header_name == "Cache-Control" and "cache-control" in response.headers:
+                continue
             response.headers[header_name] = header_value
         return response

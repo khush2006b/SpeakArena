@@ -16,7 +16,11 @@ import {
   useQueryClient,
   keepPreviousData,
 } from "@tanstack/react-query";
-import { teacherService } from "@/services/teacher.service";
+import {
+  mapDashboardToActivity,
+  mapDashboardToKPIs,
+  teacherService,
+} from "@/services/teacher.service";
 import { courseService, type CreateCoursePayload, type UpdateCoursePayload } from "@/services/course.service";
 import { meetingService, type CreateMeetingPayload, type UpdateMeetingPayload } from "@/services/meeting.service";
 import { profileService, type UpdateProfilePayload } from "@/services/profile.service";
@@ -31,7 +35,8 @@ import type { PaginationConfig } from "@/types";
 export function useTeacherKPIs() {
   return useQuery({
     queryKey: queryKeys.analytics.teacher(),
-    queryFn: () => teacherService.getKPIs(),
+    queryFn: () => teacherService.getDashboardRaw(),
+    select: mapDashboardToKPIs,
     staleTime: 3 * 60 * 1000,
     refetchInterval: 5 * 60 * 1000,
   });
@@ -47,10 +52,11 @@ export function useRevenueTrends(period: "week" | "month" | "year" = "month") {
 
 export function useTeacherActivity(limit = 10) {
   return useQuery({
-    queryKey: [...queryKeys.analytics.teacher(), "activity", limit],
-    queryFn: () => teacherService.getActivity(limit),
-    staleTime: 60 * 1000,
-    refetchInterval: 2 * 60 * 1000,
+    queryKey: queryKeys.analytics.teacher(),
+    queryFn: () => teacherService.getDashboardRaw(),
+    select: (d) => mapDashboardToActivity(d, limit),
+    staleTime: 3 * 60 * 1000,
+    refetchInterval: 5 * 60 * 1000,
   });
 }
 

@@ -5,9 +5,14 @@ import { Megaphone, Pin, ChevronRight, MessageSquare, BookOpen, Clock } from "lu
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/services/api/client";
 import { useRouter } from "next/navigation";
 import { formatDistanceToNow, parseISO } from "date-fns";
+import {
+  useStudentEnrolledCourses,
+  useStudentNotificationsRaw,
+} from "@/hooks/queries/useStudentDashboardQueries";
 
 export interface AnnouncementItem {
   id: string;
@@ -21,123 +26,87 @@ export interface AnnouncementItem {
 
 export function AnnouncementsWidget() {
   const router = useRouter();
-  const [announcements, setAnnouncements] = React.useState<AnnouncementItem[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
+  const coursesQuery = useStudentEnrolledCourses();
+  const notifsQuery = useStudentNotificationsRaw(20);
+  const validCourses = React.useMemo(
+    () => (coursesQuery.data ?? []).filter((c: any) => Boolean(c?.id || c?.course_id)),
+    [coursesQuery.data]
+  );
+  const courseIdsKey = validCourses.map((c: any) => c.id || c.course_id).join(",");
 
-  React.useEffect(() => {
-    let isMounted = true;
+  const { data: announcements = [], isLoading: isAnnLoading } = useQuery({
+    queryKey: ["student", "dashboard-announcements", courseIdsKey],
+    enabled: !coursesQuery.isLoading,
+    staleTime: 60 * 1000,
+    queryFn: async () => {
+      if (validCourses.length === 0) return [];
 
-    const fetchAnnouncements = async () => {
-      try {
-        setIsLoading(true);
-
-        // 1. Fetch student's enrolled courses
-        const courseRes = await apiClient.get("/api/v1/courses", { params: { page: 1, page_size: 50 } });
-        const raw = courseRes.data;
-        let coursesList: any[] = [];
-        if (Array.isArray(raw?.data)) coursesList = raw.data;
-        else if (Array.isArray(raw?.data?.items)) coursesList = raw.data.items;
-        else if (Array.isArray(raw?.items)) coursesList = raw.items;
-        else if (Array.isArray(raw)) coursesList = raw;
-
-        const validCourses = coursesList.filter((c) => Boolean(c?.id || c?.course_id));
-
-        if (validCourses.length === 0) {
-          if (isMounted) {
-            setAnnouncements([]);
-            setIsLoading(false);
-          }
-          return;
-        }
-
-        // 2. Fetch announcements from global and course-specific announcement chat rooms
-        const results = await Promise.all(
-          validCourses.map(async (c) => {
-            const courseId = c.id || c.course_id;
-            const courseTitle = c.title || c.course_title || "Course";
-            try {
-              const res = await apiClient.get(
-                `/api/v1/chat/${courseId}/messages?limit=10&room_type=global_announcement&announcements_only=true`
-              );
-              const msgs: any[] = res.data?.data?.messages ?? [];
-              return msgs
-                .filter((m) => m.is_announcement)
-                .map((m) => ({
-                  id: m.id,
-                  courseId,
-                  courseTitle,
-                  senderName: m.sender?.full_name || (m.sender as any)?.name || "Paras (Construction)",
-                  content: m.content,
-                  createdAt: m.created_at,
-                  isPinned: Boolean(m.is_pinned),
-                }));
-            } catch {
-              return [];
-            }
-          })
-        );
-
-        // 3. Fallback to /api/v1/notifications for announcements if chat returned empty
-        let fallbackNotifs: AnnouncementItem[] = [];
-        if (results.flat().length === 0) {
+      const results = await Promise.all(
+        validCourses.map(async (c: any) => {
+          const courseId = c.id || c.course_id;
+          const courseTitle = c.title || c.course_title || "Course";
           try {
-            const notifRes = await apiClient.get("/api/v1/notifications?page=1&page_size=10");
-            const notifData = notifRes.data?.data || notifRes.data?.items || notifRes.data || [];
-            const notifItems = Array.isArray(notifData) ? notifData : [];
-            fallbackNotifs = notifItems
-              .filter(
-                (n: any) =>
-                  String(n.type || "").toLowerCase().includes("announcement") ||
-                  String(n.title || "").toLowerCase().includes("announcement")
-              )
-              .map((n: any) => ({
-                id: n.id,
-                courseId: n.entity_id || "",
-                courseTitle: n.metadata?.course_title || "General Announcement",
-                senderName: n.metadata?.teacher_name || "Paras (Construction)",
-                content: n.body || n.title || "",
-                createdAt: n.created_at || new Date().toISOString(),
-                isPinned: false,
+            const res = await apiClient.get(
+              `/api/v1/chat/${courseId}/messages?limit=10&room_type=global_announcement&announcements_only=true`
+            );
+            const msgs: any[] = res.data?.data?.messages ?? [];
+            return msgs
+              .filter((m) => m.is_announcement)
+              .map((m) => ({
+                id: m.id,
+                courseId,
+                courseTitle,
+                senderName: m.sender?.full_name || (m.sender as any)?.name || "Paras (Construction)",
+                content: m.content,
+                createdAt: m.created_at,
+                isPinned: Boolean(m.is_pinned),
               }));
           } catch {
-            // ignore
+            return [];
           }
-        }
+        })
+      );
 
-        // Merge, deduplicate by content & sender, sort newest first
-        const all = [...results.flat(), ...fallbackNotifs];
-        const seen = new Set<string>();
-        const unique: AnnouncementItem[] = [];
-
-        for (const item of all) {
-          if (!item.content?.trim()) continue;
-          const cleanKey = `${item.content.trim()}__${item.senderName}`;
-          if (!seen.has(item.id) && !seen.has(cleanKey)) {
-            seen.add(item.id);
-            seen.add(cleanKey);
-            unique.push(item);
-          }
-        }
-
-        unique.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-        if (isMounted) {
-          // Exactly the last 3 announcements as requested
-          setAnnouncements(unique.slice(0, 3));
-        }
-      } catch (error) {
-        console.error("Failed to load announcements:", error);
-      } finally {
-        if (isMounted) setIsLoading(false);
+      let fallbackNotifs: AnnouncementItem[] = [];
+      if (results.flat().length === 0) {
+        const notifItems = Array.isArray(notifsQuery.data) ? notifsQuery.data : [];
+        fallbackNotifs = notifItems
+          .filter(
+            (n: any) =>
+              String(n.type || "").toLowerCase().includes("announcement") ||
+              String(n.title || "").toLowerCase().includes("announcement")
+          )
+          .map((n: any) => ({
+            id: n.id,
+            courseId: n.entity_id || "",
+            courseTitle: n.metadata?.course_title || "General Announcement",
+            senderName: n.metadata?.teacher_name || "Paras (Construction)",
+            content: n.body || n.title || "",
+            createdAt: n.created_at || new Date().toISOString(),
+            isPinned: false,
+          }));
       }
-    };
 
-    fetchAnnouncements();
+      const all = [...results.flat(), ...fallbackNotifs];
+      const seen = new Set<string>();
+      const unique: AnnouncementItem[] = [];
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+      for (const item of all) {
+        if (!item.content?.trim()) continue;
+        const cleanKey = `${item.content.trim()}__${item.senderName}`;
+        if (!seen.has(item.id) && !seen.has(cleanKey)) {
+          seen.add(item.id);
+          seen.add(cleanKey);
+          unique.push(item);
+        }
+      }
+
+      unique.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      return unique.slice(0, 3);
+    },
+  });
+
+  const isLoading = coursesQuery.isLoading || isAnnLoading;
 
   const handleAnnouncementClick = (announcement: AnnouncementItem) => {
     if (announcement.courseId) {

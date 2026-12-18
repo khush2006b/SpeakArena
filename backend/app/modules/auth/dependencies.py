@@ -117,18 +117,15 @@ async def get_current_user(
     # 1. Cryptographic verification: signature, expiry, issuer, audience.
     payload = decode_access_token(token)
 
-    # 2. Per-JTI blacklist check (set on single-session logout).
-    is_blacklisted = await RedisOps.key_exists(
-        redis, RedisKeys.at_blacklist(payload.jti)
+    # 2 & 3. Check per-JTI blacklist and bulk revocation timestamp in a single Redis roundtrip.
+    blacklist_val, revoked_before_str = await RedisOps.get_many_str(
+        redis,
+        RedisKeys.at_blacklist(payload.jti),
+        RedisKeys.user_revoked_before(payload.sub),
     )
-    if is_blacklisted:
+    if blacklist_val is not None:
         raise TokenRevokedError()
 
-    # 3. Bulk revocation timestamp (set on logout-all and password reset).
-    #    Any token issued BEFORE the revocation timestamp is considered invalid.
-    revoked_before_str = await RedisOps.get_str(
-        redis, RedisKeys.user_revoked_before(payload.sub)
-    )
     if revoked_before_str:
         revoked_before = utcfromiso(revoked_before_str)
         token_iat = utcfromtimestamp(float(payload.iat))

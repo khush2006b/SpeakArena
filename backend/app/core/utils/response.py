@@ -40,14 +40,34 @@ Error (produced by exception handlers, not these functions)::
 
 from __future__ import annotations
 
+from decimal import Decimal
 import math
 from typing import Any, TypeVar
 
-from fastapi.encoders import jsonable_encoder
+import orjson
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 T = TypeVar("T")
+
+
+def _orjson_default(obj: Any) -> Any:
+    if isinstance(obj, BaseModel):
+        return obj.model_dump(mode="json")
+    if isinstance(obj, Decimal):
+        return float(obj)
+    if isinstance(obj, set):
+        return list(obj)
+    return str(obj)
+
+
+class FastJSONResponse(JSONResponse):
+    """JSONResponse powered by orjson to avoid slow jsonable_encoder deep copies."""
+
+    def render(self, content: Any) -> bytes:
+        if content is None:
+            return b""
+        return orjson.dumps(content, default=_orjson_default)
 
 
 def success_response(
@@ -72,7 +92,7 @@ def success_response(
     if data is not None:
         body["data"] = data
 
-    return JSONResponse(status_code=status_code, content=jsonable_encoder(body))
+    return FastJSONResponse(status_code=status_code, content=body)
 
 
 def created_response(
@@ -140,7 +160,7 @@ def paginated_response(
         },
     }
 
-    return JSONResponse(
+    return FastJSONResponse(
         status_code=200,
-        content=jsonable_encoder(body),
+        content=body,
     )

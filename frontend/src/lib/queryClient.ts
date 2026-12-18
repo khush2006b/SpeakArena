@@ -20,7 +20,7 @@ import type { APIError } from "@/types";
 import { toast } from "sonner";
 
 function shouldRetry(failureCount: number, error: unknown): boolean {
-  if (failureCount >= 3) return false;
+  if (failureCount >= 1) return false;
 
   const apiError = error as APIError | undefined;
   if (!apiError) return true;
@@ -38,7 +38,7 @@ const queryClientConfig: QueryClientConfig = {
       staleTime: 2 * 60 * 1000,       // 2 minutes
       gcTime: 5 * 60 * 1000,          // 5 minutes
       retry: shouldRetry,
-      refetchOnWindowFocus: true,
+      refetchOnWindowFocus: false,
       refetchOnReconnect: true,
       refetchOnMount: true,
     },
