@@ -665,6 +665,9 @@ class CourseService:
             raise CourseNotFoundError()
         return course
 
+    async def active_counts(self, course_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        return await self._repo.active_counts(course_ids)
+
     async def list_courses(
         self,
         page: int,

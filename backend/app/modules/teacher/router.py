@@ -112,19 +112,6 @@ def resolve_course_thumbnail_url(c) -> str | None:
     return None
 
 
-def resolve_course_enrollments_count(c) -> int:
-    try:
-        from sqlalchemy import inspect
-        insp = inspect(c)
-        if insp and "enrollments" not in insp.unloaded:
-            enrollments = getattr(c, "enrollments", None)
-            if enrollments:
-                return len([e for e in enrollments if str(getattr(e, "status", "")).lower() not in ("cancelled", "revoked", "deleted")])
-    except Exception:
-        pass
-    return getattr(c, "total_enrollments", 0) or 0
-
-
 # ===========================================================================
 # DB Patch Diagnostic & Fix
 # ===========================================================================
@@ -278,6 +265,7 @@ async def list_courses(
             sort_by=sort_by,
             sort_order=sort_order,
         )
+        counts = await svc.active_counts([c.id for c in courses])
         items = [
             {
                 "id": str(c.id),
@@ -288,7 +276,7 @@ async def list_courses(
                 "price": float(c.price),
                 "thumbnail_r2_key": c.thumbnail_r2_key,
                 "thumbnail_url": resolve_course_thumbnail_url(c),
-                "total_enrollments": resolve_course_enrollments_count(c),
+                "total_enrollments": counts.get(c.id, 0),
                 "max_students": c.max_students,
                 "total_lectures": c.total_lectures,
                 "level": c.level,
@@ -382,7 +370,7 @@ async def get_course(
             "language": course.language,
             "total_duration_seconds": course.total_duration_seconds,
             "total_lectures": course.total_lectures,
-            "total_enrollments": resolve_course_enrollments_count(course),
+            "total_enrollments": (await svc.active_counts([course.id])).get(course.id, 0),
             "max_students": course.max_students,
             "is_certificate_enabled": course.is_certificate_enabled,
             "metadata": course.metadata_,

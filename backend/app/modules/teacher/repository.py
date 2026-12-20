@@ -62,6 +62,15 @@ from app.models.video import Video
 # ===========================================================================
 
 
+def _active_roster_filters():
+    now = datetime.now(timezone.utc)
+    return (
+        CourseEnrollment.status == EnrollmentStatus.ACTIVE,
+        CourseEnrollment.enrolled_at > now - timedelta(days=30),
+        or_(CourseEnrollment.expires_at.is_(None), CourseEnrollment.expires_at > now),
+    )
+
+
 class CourseRepository:
     """Repository for Course CRUD and teacher-scoped queries.
 
@@ -117,17 +126,19 @@ class CourseRepository:
         result = await self._db.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_active_enrolled_count(self, course_id: uuid.UUID) -> int:
-        """Count active enrollments for a given course."""
+    async def active_counts(self, course_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Count distinct students per course using the teacher roster rules."""
+        if not course_ids:
+            return {}
         stmt = (
-            select(func.count(CourseEnrollment.id))
-            .where(
-                CourseEnrollment.course_id == course_id,
-                CourseEnrollment.status.notin_(["cancelled", "revoked", "deleted", "CANCELLED", "REVOKED", "DELETED"])
-            )
+            select(CourseEnrollment.course_id, func.count(func.distinct(CourseEnrollment.student_id)))
+            .where(CourseEnrollment.course_id.in_(course_ids), *_active_roster_filters())
+            .group_by(CourseEnrollment.course_id)
         )
-        result = await self._db.execute(stmt)
-        return result.scalar() or 0
+        return dict((await self._db.execute(stmt)).all())
+
+    async def get_active_enrolled_count(self, course_id: uuid.UUID) -> int:
+        return (await self.active_counts([course_id])).get(course_id, 0)
 
     async def get_by_slug(self, slug: str) -> Optional[Course]:
         """Fetch an active course by slug.
@@ -209,7 +220,6 @@ class CourseRepository:
         sort_col = getattr(Course, sort_by, Course.created_at)
         order = desc(sort_col) if sort_order == "desc" else sort_col
 
-        # Data query (avoid loading all CourseEnrollment rows; total_enrollments is maintained on Course)
         data_stmt = (
             select(Course)
             .where(and_(*conditions))
@@ -1723,17 +1733,10 @@ class StudentManagementRepository:
         """Paginated list of enrolled students for a teacher."""
         await auto_unenroll_expired_enrollments(self._db)
 
-        now = datetime.now(timezone.utc)
-        cutoff = now - timedelta(days=30)
         conditions = [
             Course.teacher_id == teacher_id,
             Course.deleted_at.is_(None),
-            CourseEnrollment.status == EnrollmentStatus.ACTIVE,
-            CourseEnrollment.enrolled_at > cutoff,
-            or_(
-                CourseEnrollment.expires_at.is_(None),
-                CourseEnrollment.expires_at > now,
-            ),
+            *_active_roster_filters(),
         ]
 
         if course_id:
